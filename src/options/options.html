@@ -1,0 +1,219 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>VaultConnect</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="options.css">
+<script type="module" src="options.js"></script>
+</head>
+<body>
+<main>
+  <h1><img src="../../icons/32.png" alt="" width="24" height="24"> <a id="home" class="home" target="_blank" rel="noopener noreferrer">VaultConnect</a> <span class="muted" data-i18n="settings"></span> <span class="muted version" id="version"></span></h1>
+
+  <div id="update" class="update-banner" hidden>
+    <p data-i18n="updatedReload"></p>
+    <p><button id="reload-ext" class="primary" data-i18n="reloadExtension"></button></p>
+  </div>
+  <div id="settings-body">
+  <nav class="tabs" role="tablist" data-i18n-aria-label="settingsSections">
+    <button type="button" role="tab" id="tab-general" aria-controls="general" aria-selected="true" data-i18n="tabGeneral"></button>
+    <button type="button" role="tab" id="tab-organize" aria-controls="organize" aria-selected="false" tabindex="-1" data-i18n="tabOrganize"></button>
+  </nav>
+  <div id="general" role="tabpanel" aria-labelledby="tab-general">
+  <div class="group">
+    <h2 class="group-title" data-i18n="account"></h2>
+    <div class="cols">
+  <section id="account-section">
+    <h3 class="card-title"><span data-i18n="serverLogin"></span><span id="conn"></span></h3>
+    <p class="inactive-note" id="account-state"></p>
+    <form id="login" autocomplete="on">
+      <div id="login-fields">
+        <label for="server" data-i18n="serverUrl"></label>
+        <input id="server" type="url" placeholder="https://vault.example.com" required>
+        <label for="email" data-i18n="email"></label>
+        <input id="email" type="email" autocomplete="username" required>
+        <p class="muted small" data-i18n="loginInWindowHint"></p>
+      </div>
+      <p class="buttons">
+        <button class="primary" id="login-btn"></button>
+        <button type="button" id="sync-btn" data-i18n="syncNow"></button>
+        <button type="button" id="logout-btn" data-i18n="logOut"></button>
+      </p>
+      <p class="error" id="login-err" role="alert"></p>
+      <p id="account-msg" role="status"></p>
+    </form>
+  </section>
+  <section id="keys-section">
+    <h3 data-i18n="unlockWithKey"></h3>
+    <p class="inactive-note" id="keys-note" hidden></p>
+    <div class="card-body">
+    <p class="muted small" data-i18n="keysIntro"></p>
+    <ul id="keys" class="keys"></ul>
+    <p class="inactive-note" id="keys-locked" hidden data-i18n="keysLocked"></p>
+    <div id="keys-add" class="keys-add">
+      <button type="button" id="key-add-btn" class="primary" data-i18n="keyAdd"></button>
+    </div>
+    </div>
+  </section>
+    </div>
+  </div>
+  <div class="group">
+    <h2 class="group-title" data-i18n="behaviour"></h2>
+    <div class="cols">
+  <section>
+    <h3 data-i18n="security"></h3>
+    <label for="lock-minutes" data-i18n="autoLock"></label>
+    <select id="lock-minutes"></select>
+    <label for="clip-seconds" data-i18n="clipboardClear"></label>
+    <select id="clip-seconds"></select>
+    <label class="check"><input id="prefer-key" type="checkbox"> <span data-i18n="preferKeyUnlock"></span></label>
+    <p class="muted small indent" data-i18n="preferKeyUnlockHint"></p>
+  </section>
+  <section id="new-section">
+    <h3 data-i18n="newItems"></h3>
+    <p class="inactive-note" id="new-note" hidden></p>
+    <div id="new-form" class="card-body">
+      <label for="new-owner" data-i18n="newItemsOwner"></label>
+      <select id="new-owner"></select>
+      <div id="new-cols-wrap" hidden>
+        <label data-i18n="newItemsCollections"></label>
+        <div id="new-cols"></div>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h3 data-i18n="startupSync"></h3>
+    <label class="check"><input id="unlock-startup" type="checkbox"> <span data-i18n="unlockOnStartup"></span></label>
+    <p class="muted small indent" data-i18n="unlockOnStartupHint"></p>
+    <label class="check"><input id="live-sync" type="checkbox"> <span data-i18n="liveSync"></span></label>
+    <p class="muted small indent" data-i18n="liveSyncHint"></p>
+  </section>
+  <section>
+    <h3 data-i18n="onPage"></h3>
+    <p class="muted small" data-i18n="onPageIntro"></p>
+    <label class="check"><input id="key-in-fields" type="checkbox"> <span data-i18n="keyInFields"></span></label>
+    <p class="muted small indent" data-i18n="keyInFieldsHint"></p>
+    <label class="check"><input id="save-prompt" type="checkbox"> <span data-i18n="savePrompt"></span></label>
+    <p class="muted small indent" data-i18n="savePromptHint"></p>
+    <label class="check"><input id="passkeys" type="checkbox"> <span data-i18n="passkeysSetting"></span></label>
+    <p class="muted small indent" data-i18n="passkeysHint"></p>
+    <p class="muted small" data-i18n="onPagePermission"></p>
+    <div id="blocked-wrap" hidden>
+      <label data-i18n="blockedHosts"></label>
+      <ul id="blocked" class="chips"></ul>
+    </div>
+    <p class="error small" id="onpage-err" role="alert"></p>
+  </section>
+    </div>
+  </div>
+  <div class="group">
+    <h2 class="group-title" data-i18n="features"></h2>
+    <div class="cols">
+  <section>
+    <h3 data-i18n="generator"></h3>
+    <label for="gen-length" data-i18n="genLength"></label>
+    <div class="gen-length">
+      <input id="gen-length" type="range" min="8" max="64" step="1">
+      <input id="gen-length-n" type="number" min="8" max="128" step="1" aria-labelledby="gen-length">
+    </div>
+    <div class="gen-sets">
+      <label class="check"><input id="gen-upper" type="checkbox"> <span>A–Z</span></label>
+      <label class="check"><input id="gen-lower" type="checkbox"> <span>a–z</span></label>
+      <label class="check"><input id="gen-digits" type="checkbox"> <span>0–9</span></label>
+      <label class="check"><input id="gen-special" type="checkbox"> <span>!@#$%^&amp;*-_=+?</span></label>
+    </div>
+    <label class="check"><input id="gen-ambiguous" type="checkbox"> <span data-i18n="genAmbiguous"></span></label>
+    <div class="gen-preview">
+      <code id="gen-example" class="mono"></code>
+      <button type="button" class="link" id="gen-again" data-i18n="genAgain"></button>
+    </div>
+    <p class="muted small"><span id="gen-bits"></span> · <button type="button" class="link" id="gen-reset" data-i18n="genReset"></button></p>
+  </section>
+    </div>
+  </div>
+  <div class="group">
+    <h2 class="group-title" data-i18n="advanced"></h2>
+    <div class="cols">
+  <section>
+    <h3 data-i18n="shortcuts"></h3>
+    <ul id="shortcut-list" class="shortcut-list"></ul>
+    <p class="muted small"><span data-i18n="shortcutInPopup"></span> <kbd>Alt</kbd>+<kbd>N</kbd></p>
+    <p class="muted small" id="shortcuts-hint"></p>
+  </section>
+  <section>
+    <h3 data-i18n="troubleshooting"></h3>
+    <label class="check"><input id="debug-log" type="checkbox"> <span data-i18n="debugLog"></span></label>
+    <p class="muted small indent" data-i18n="debugLogHint"></p>
+    <div id="debug-wrap" hidden>
+      <div class="buttons debug-buttons">
+        <button type="button" id="debug-copy" data-i18n="copyLog"></button>
+        <button type="button" id="debug-clear" data-i18n="clearLog"></button>
+        <span class="muted small" id="debug-count"></span>
+      </div>
+      <pre id="debug-view" class="debug-view" tabindex="0"></pre>
+    </div>
+  </section>
+    </div>
+  </div>
+  <div class="group">
+    <h2 class="group-title" data-i18n="statistics"></h2>
+    <div class="cols">
+  <section id="stats-section" class="wide">
+    <h3 data-i18n="stats"></h3>
+    <p class="inactive-note" id="stats-note" hidden></p>
+    <div class="card-body">
+      <dl class="stats" id="stats">
+        <div><dt data-i18n="statLogins"></dt><dd id="st-logins">–</dd></div>
+        <div><dt data-i18n="statPasskeys"></dt><dd id="st-passkeys">–</dd></div>
+        <div><dt data-i18n="statFolders"></dt><dd id="st-folders">–</dd></div>
+        <div><dt data-i18n="statOrgs"></dt><dd id="st-orgs">–</dd></div>
+        <div><dt data-i18n="statCollections"></dt><dd id="st-collections">–</dd></div>
+        <div><dt data-i18n="statLastSync"></dt><dd id="st-lastsync">–</dd></div>
+      </dl>
+      <p class="error small" id="st-failures" hidden></p>
+      <p class="muted small" id="st-v2" hidden data-i18n="v2Warning"></p>
+    </div>
+  </section>
+    </div>
+  </div>
+
+  </div>
+  <div id="organize" role="tabpanel" aria-labelledby="tab-organize" hidden>
+    <div id="org-locked" class="org-locked" hidden>
+      <p class="muted" id="org-note"></p>
+      <p><button type="button" class="primary" id="org-unlock" data-i18n="unlock"></button></p>
+    </div>
+    <div id="org-main" class="org" hidden>
+      <aside class="org-tree" id="org-tree" data-i18n-aria-label="orgTreeLabel"></aside>
+      <div class="org-items">
+        <div class="org-bar">
+          <input type="search" id="org-search" data-i18n-placeholder="orgSearch" data-i18n-aria-label="orgSearch">
+          <span id="org-sel" class="muted small"></span>
+          <div class="org-move">
+            <button type="button" class="primary" id="org-move-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="org-menu" disabled data-i18n="moveTo"></button>
+            <div id="org-menu" class="org-menu" role="menu" hidden></div>
+          </div>
+        </div>
+        <ul id="org-list" class="org-list"></ul>
+        <p id="org-empty" class="muted org-empty" hidden data-i18n="orgEmpty"></p>
+        <p class="muted small org-help" data-i18n="orgHelp"></p>
+      </div>
+    </div>
+    <p id="org-status" class="org-status" role="status"></p>
+    <dialog id="org-dialog" class="org-dialog" aria-labelledby="org-dlg-title">
+      <h3 id="org-dlg-title"></h3>
+      <p id="org-dlg-text"></p>
+      <p class="muted small" id="org-dlg-note"></p>
+      <label class="check org-ack" id="org-dlg-ack-wrap" hidden><input type="checkbox" id="org-dlg-ack"> <span id="org-dlg-ack-text"></span></label>
+      <div class="buttons">
+        <button type="button" id="org-dlg-cancel" data-i18n="cancel"></button>
+        <button type="button" class="primary" id="org-dlg-ok"></button>
+      </div>
+    </dialog>
+  </div>
+  </div>
+  <p class="muted small about" id="about"></p>
+</main>
+</body>
+</html>

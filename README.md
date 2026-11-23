@@ -1,0 +1,403 @@
+<p align="center">
+  <img src="icons/128.png" width="96" height="96" alt="VaultConnect logo">
+</p>
+
+<h1 align="center">VaultConnect</h1>
+
+<p align="center">
+  <b>A lightweight browser extension for Vaultwarden.</b><br>
+  Logins and passkeys from your own server, filled on request.
+</p>
+
+<p align="center">
+  Chrome · Chromium · Firefox &nbsp;|&nbsp; 130 KB &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
+  <a href="https://github.com/mrwiora/vaultconnect">github.com/mrwiora/vaultconnect</a>
+</p>
+
+---
+
+VaultConnect is a browser extension for Vaultwarden that focuses on the everyday tasks of a password manager:
+finding a login, filling it and saving new or changed credentials. It is designed for a small footprint and a
+minimal attack surface: no framework, a single vendored dependency, no decrypted data on disk and no scripts in web
+pages unless an on-page feature is explicitly enabled.
+
+> VaultConnect is an independent project and is not affiliated with Bitwarden, Inc. or the Vaultwarden project.
+
+## Features
+
+| | |
+|---|---|
+| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. |
+| **Fast startup** | The popup loads about 30 KB of script. No script is injected into websites unless an on-page feature is enabled. |
+| **Live sync** | Changes made on other devices appear in the browser within seconds. |
+| **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
+| **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. |
+| **Passkeys** | Create and use passkeys. They are stored in the vault in Bitwarden's format and are available in other Bitwarden clients. |
+| **Two-step login** | Authenticator app (TOTP) or FIDO2 security key. |
+| **Unlock with a security key** | Unlock with a FIDO2 security key and its PIN instead of the master password. |
+| **Password generator** | Configurable length and character sets. |
+| **Secure defaults** | No decrypted data on disk, clipboard cleared after copying, automatic lock, no "never lock" option. |
+
+Optional features, disabled by default: a fill button inside login fields (only on sites with a stored login), a
+save prompt on the toolbar icon for new or changed logins, and passkey support on websites.
+
+Not supported: cards, identities, Send, SSO, importers.
+
+## Getting started
+
+**1. Install**
+
+From the stores: VaultConnect is available in the **Chrome Web Store** (Chrome, Chromium, Edge, Brave, …) and on
+**Firefox Add-ons** (addons.mozilla.org, Firefox 140 or later); search for *VaultConnect*.
+
+From source (no build step: this folder is the extension, for both browsers):
+
+- **Chrome / Chromium:** `chrome://extensions` → Developer mode → *Load unpacked* → this folder.
+- **Firefox:** `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on…* → `manifest.json` in this folder.
+
+**Packages for the stores** (Node ≥ 22, no npm packages), run in the project folder:
+
+```
+node tools/build.mjs
+```
+
+This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
+folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
+`package.json` the same (three-part, e.g. `0.1.0`).
+
+**2. Log in**
+
+VaultConnect opens its settings. Enter your server's address and your email under **Server Login**, click **Log in**,
+and type your master password in the window that appears. If your account uses two-step login, VaultConnect asks for
+the code or the security key there.
+
+**3. Use it**
+
+| Shortcut | What it does |
+|---|---|
+| `Alt+Shift+U` | open VaultConnect |
+| `Alt+Shift+L` | fill the login for this page (press again for the next match) |
+| `Alt+Shift+K` | add a login (`Alt+N` inside the popup) |
+
+The toolbar icon tells you the state: **grey** = not logged in, **yellow** = locked, **blue** = unlocked. A green
+dot means live sync is connected.
+
+<details>
+<summary><b>More on installing</b> (Firefox permanently, updating, security keys)</summary>
+
+- **Extension id:** fixed in the manifest (`akcobkeppmnfeociijgeoomhlljaapop`), so it does not depend on the folder
+  you load VaultConnect from. Registrations of security keys stay valid when you move it. This applies to unpacked
+  installs only: `tools/build.mjs` leaves `key` out of the packages (the Chrome Web Store rejects it and assigns its
+  own id), so a store install has a different id and security keys for unlocking must be registered there again.
+- **After code changes:** click *Reload* on the extensions page. VaultConnect's pages show a reload button themselves
+  when the background is outdated.
+- **Firefox, temporary add-on:** removed when Firefox restarts, and it gets a new internal id each time, so
+  security keys for unlocking must be registered again.
+- **Firefox, permanent:** release Firefox only installs add-ons signed by Mozilla. Either sign it yourself for
+  free as an *unlisted* add-on (upload the `.xpi` at https://addons.mozilla.org/developers/ → *Submit a New
+  Add-on* → *On your own*; change `browser_specific_settings.gecko.id` in `manifest.json` to your own id first), or use Firefox Developer
+  Edition / Nightly / ESR with `xpinstall.signatures.required = false`.
+- **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
+  locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
+  master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
+- **Something not working?** Settings → Advanced → *Debug log* records requests, sync and lock state, never
+  secrets.
+
+</details>
+
+## Supported servers
+
+VaultConnect is built and tested for **[Vaultwarden](https://github.com/dani-garcia/vaultwarden)** (1.37, with the web
+vault enabled, which the security-key two-step login needs).
+
+Vaultwarden implements the Bitwarden API, so VaultConnect is expected to work with Bitwarden servers (cloud or
+self-hosted) as well; this combination is currently untested. Known limitations:
+
+- Accounts using Bitwarden's "V2" encryption are detected and rejected; this format is not supported yet.
+- Additional sign-in checks that Vaultwarden does not use (such as new-device verification by email) are not
+  implemented.
+
+Feedback from Bitwarden server deployments is welcome.
+
+## Comparison with the Bitwarden extension
+
+The Bitwarden extension covers a much wider feature set and every Bitwarden-compatible server. VaultConnect covers
+logins and passkeys with considerably less code and keeps less data on disk and in web pages.
+
+Overview (Bitwarden 2026.10.2 from the Chrome Web Store compared with a VaultConnect development build):
+
+| | Bitwarden extension | VaultConnect |
+|---|---|---|
+| Installed size | 94.7 MB | 0.35 MB |
+| Script loaded to open the popup | 7.3 MB | 30 KB plus shared modules |
+| Script in every page you visit | yes, in every frame | none by default |
+| Decrypted data on disk | yes (encrypted cache) | no |
+| Access to all websites | always | only if you turn on an on-page feature |
+
+Sizes were measured on the unpacked extensions; Bitwarden's behaviour was determined from its manifest and code.
+No timings were measured, so the figures describe how much code is loaded, not runtime performance.
+
+<details>
+<summary><b>The full comparison</b> (API compatibility, security, size, performance)</summary>
+
+**API compatibility**
+
+| | Bitwarden extension | VaultConnect |
+|---|---|---|
+| Servers | Bitwarden cloud, self-hosted Bitwarden, Vaultwarden | built and tested for Vaultwarden (1.37); Bitwarden servers speak the same API and will most probably work, but are untested |
+| Item types | logins, cards, identities, notes, SSH keys and newer types | logins only; other types are left untouched on the server and not shown |
+| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections in the settings' Organize tab; custom fields, attachments and unknown fields are preserved but not editable |
+| Organisations | full, including policies and enterprise features | collections with read-only / hidden-password permissions; moving personal items in; moving out (to personal or another organisation) as copy and delete, after an explicit confirmation; no policies |
+| Folders | create, rename, delete, move | the same (Organize tab) |
+| Encryption formats | AES-CBC-HMAC (type 2), RSA (3/4), and the new "V2" format (type 7, XChaCha20-Poly1305) | types 2 and 3/4; V2 accounts are detected and refused |
+| Key derivation | PBKDF2, Argon2id | PBKDF2, Argon2id, with minimums and a downgrade check |
+| Two-step login | all providers (authenticator, email, Duo, YubiKey OTP, security key, …) | authenticator app and security key |
+| Other logins | SSO, login with device, passkey login | master password only |
+| Passkeys on websites | yes | yes, same storage format (`fido2Credentials`), usable from both |
+| Master password re-prompt (per item) | yes | yes: every view, copy, fill and passkey sign-in of such an item asks again (master password or security key); the flag is set in the web vault |
+| Live sync | yes | yes (same notification hub) |
+| Send, importers, emergency access, vault health reports | yes | no |
+
+**Security**
+
+| | Bitwarden extension | VaultConnect |
+|---|---|---|
+| Decrypted vault data on disk | yes, as a cache encrypted with a key that is kept in memory only | no: only data as encrypted by the server |
+| "Never lock" | offered; then the vault key is stored on disk without extra protection | not offered; longest option is "until the browser restarts" |
+| Unlock without master password | PIN (can be kept on disk), biometrics through the desktop app | FIDO2 security key with its PIN (PRF); nothing short to guess |
+| Server tokens on disk | unencrypted | encrypted with the vault key |
+| Scripts in web pages | a small script in every frame of every page, which loads the autofill script (0.2–1.7 MB depending on settings) | none by default; opt-in key / save prompt (18 KB) and passkey scripts (8 KB), top frame only |
+| Browser permissions | all sites always; also `tabs`, `webRequest`, `webNavigation`, `clipboardRead`, `notifications`, `idle`, `sidePanel`, `unlimitedStorage`, … | `storage`, `activeTab`, `scripting`, `alarms`, `clipboardWrite`, `offscreen`; the server's address at login; all sites only when an on-page feature is switched on |
+| Reachable from websites | some files are web-accessible (passkey script, notification bar, images) | no web-accessible files |
+| Third-party code | Angular, RxJS, Bitwarden's Rust SDK (WebAssembly) and more | hash-wasm for Argon2id (30 KB, vendored, checksummed) |
+
+**Size**
+
+| | Bitwarden extension | VaultConnect |
+|---|---|---|
+| Installed (unpacked) | 94.7 MB (58.3 MB without source maps) | 0.35 MB |
+| JavaScript | 17.9 MB | 0.25 MB |
+| WebAssembly | 16.7 MB | embedded in hash-wasm's 30 KB |
+| Translations | 20.8 MB, 64 languages | 20 KB, English |
+| Package | – | 130 KB |
+
+**Performance** (what has to load; not timed)
+
+| | Bitwarden extension | VaultConnect |
+|---|---|---|
+| Opening the popup | an Angular application, 7.3 MB of JavaScript | 30 KB of JavaScript plus shared modules |
+| Background start | 3.5 MB script plus the SDK's WebAssembly | 160 KB including Argon2 |
+| Every page you visit | autofill script injected into each frame, scanning for fields | nothing, unless an on-page feature is on |
+| Finding logins | decrypts the vault into a cache | decrypts names and addresses at unlock; secrets when used |
+
+</details>
+
+## Security
+
+- The master password is never stored. Only server-encrypted data is written to disk; the unlocked vault key is
+  held in memory and discarded when the browser closes.
+- Websites cannot access VaultConnect's pages. On-page features are opt-in; filling requires a genuine click on a
+  visible list and only targets visible fields of the matching site.
+- The server's key-derivation settings are checked against minimums and against previously seen values
+  (downgrade protection).
+- The Vaultwarden server is trusted for organisations (organisation keys and shared items); VaultConnect does not
+  attempt to detect a server that supplies incorrect organisation keys.
+- Server tokens are stored encrypted with the vault key, so a copied browser profile cannot use them while
+  VaultConnect is locked.
+- Items flagged "master password re-prompt" (set in the web vault) require the master password or a security key
+  for every action: viewing, copying a password or code, filling and passkey sign-in.
+
+## Development
+
+Plain HTML, CSS and ES modules on the browser's own APIs: no framework, no bundler, no npm packages. The only
+third-party code is hash-wasm for Argon2id.
+
+How the parts talk to each other:
+
+```mermaid
+flowchart LR
+  subgraph ext["VaultConnect (one extension, both browsers)"]
+    popup["Popup and VaultConnect windows<br>src/popup, src/keyadd, src/passkey"]
+    settings["Settings page<br>src/options"]
+    bg["Background<br>src/bg: main (message table), auth, store,<br>items, onpage, passkeys, status"]
+    content["Content scripts<br>src/content (optional)"]
+  end
+  page["Web page"]
+  local[("storage.local<br>encrypted vault, tokens, keys")]
+  session[("storage.session<br>unlocked user key")]
+  server[("Vaultwarden")]
+  popup -- "runtime.sendMessage" --> bg
+  settings -- "runtime.sendMessage" --> bg
+  content -- "page:* / pk:* messages" --> bg
+  bg -- "vaultChanged, connectionChanged<br>(only to open pages)" --> popup
+  bg -- "scripting.executeScript (fill.js)" --> page
+  content -- "shadow DOM key, passkey shim" --- page
+  bg --> local
+  bg --> session
+  bg -- "REST /identity, /api" --> server
+  server -- "live sync (SignalR WebSocket)" --> bg
+```
+
+<details>
+<summary><b>Code structure</b></summary>
+
+```
+vaultconnect/
+├── README.md  AGENTS.md  LICENSE
+├── manifest.json        one manifest for Chrome and Firefox (each ignores the other's keys)
+├── _locales/<lang>/     all UI text (browser i18n)
+├── icons/               toolbar icons (blue / grey / yellow), generated by tools/make-icons.py
+├── vendor/              third-party code, each with LICENSE + VENDOR.md (version, source, checksum)
+│   └── hash-wasm/       Argon2id (the only third-party code in the extension)
+├── src/
+│   ├── core/            ① logic without extension APIs; also runs in Node for the unit tests
+│   ├── bg/              ② background (Chrome service worker / Firefox event page)
+│   ├── content/         ③ on-page key and "+"; passkey page script + bridge (only when enabled)
+│   ├── popup/           ④ toolbar popup (also used as login / unlock window); login.js: password + two-step login
+│   ├── options/         ④ settings page (tabs General / Organize; organize.js: drag and drop)
+│   ├── passkey/         ④ window to confirm creating / using a passkey
+│   ├── keyadd/          ④ window to add a security key for unlocking (register → activate if needed → done)
+│   ├── ui/              ④ shared CSS, SVG icons, i18n and messaging for the pages
+│   └── offscreen/       Chrome only: clears the clipboard (Firefox does it in the background)
+├── tests/               unit tests (node --test) and end-to-end tests for Chromium and Firefox
+└── tools/               store packages (build.mjs → dist/*.zip, *.xpi), icon generator
+```
+
+**① `src/core/`: no extension APIs**
+
+| File | Purpose | Built on |
+|---|---|---|
+| `crypto.js` | PBKDF2, HKDF, EncString encrypt/decrypt, RSA org keys, KDF limits | WebCrypto (`crypto.subtle`) |
+| `argon2.js` | Argon2id (WebCrypto has none) | hash-wasm (vendored) |
+| `api.js` | Vaultwarden REST: prelogin, token, 2FA, sync, ciphers | `fetch` |
+| `account.js` | login and unlock, user and org keys | crypto.js |
+| `keyunlock.js` | unlock with a security key: wraps the vault key with a key derived from the WebAuthn PRF output | WebCrypto HKDF |
+| `vault.js` | decrypt and encrypt items, passkeys (`fido2Credentials`), password history, sharing to orgs | crypto.js |
+| `msgpack.js` | minimal MessagePack/SignalR decoder for live sync | own code |
+| `fido2.js` | passkey authenticator: ES256 keys and signatures, CBOR, DER, authenticator data | WebCrypto ECDSA P-256 |
+| `totp.js` | 2FA codes of stored logins | WebCrypto HMAC |
+| `generator.js` | password generator | `crypto.getRandomValues` |
+| `match.js` | matches a site to stored URIs | `URL` |
+| `version.js` | API level shared by pages and background | |
+| `env.js` | which browser VaultConnect runs in (for the few differences) | `navigator.userAgent` |
+
+**② `src/bg/`: background, the only place with extension privileges**
+
+| File | Purpose | Browser APIs |
+|---|---|---|
+| `main.js` | message table, keyboard commands, auto-lock, start-up wiring | `runtime`, `commands`, `alarms` |
+| `store.js` | state, settings, sync, search index | `storage.local` (encrypted only), `storage.session` (keys, RAM) |
+| `items.js` | list, view, save, delete, fill | `tabs`, `scripting.executeScript` |
+| `organize.js` | folders (move, create, rename, delete), collections, moving into, out of and between organisations | via core |
+| `fill.js` | function injected to fill visible fields of the expected origin | DOM |
+| `live.js` | live sync via the notification hub | `WebSocket` |
+| `onpage.js` | registers the on-page script for allowed sites only; "+" saves | `scripting.registerContentScripts`, `permissions` |
+| `passkeys.js` | passkey requests from sites: checks origin/rpId, opens the confirm window, signs | `windows`, `tabs` |
+| `debug.js` | optional, redacted debug log | `storage.session` |
+| `auth.js` | login, two-step login, remember device, unlock, security keys, lock/logout | WebCrypto via core |
+| `status.js` | live sync, connection status pushed to pages, toolbar icon | `action`, `WebSocket` |
+| `clipboard.js`, `startup.js` | clipboard clearing; unlock prompt at browser start | `offscreen` (Chrome), `windows` |
+
+**③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
+`passkey-bridge.js` (isolated world), which forwards them to the background; anything VaultConnect declines goes to
+the browser unchanged. `page.js` (on-page key): closed Shadow DOM; clickjacking checks with IntersectionObserver v2 (Chrome),
+`checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers).
+
+**④ Pages**: plain HTML/CSS, SVG icons inline in `ui/icons.js`, text via `chrome.i18n`, messages to the
+background via `runtime.sendMessage` (`ui/msg.js`). `ui/windows.js` opens every VaultConnect window (page and size in one
+place) and is used by the background too. `ui/connection.js` shows the live-sync status, which the
+background decides and pushes to open pages (`connectionChanged`); popup and settings render the same indicator. `ui/hwkey.js` runs the WebAuthn ceremonies for
+"unlock with security key" (pages only: the background has no `navigator.credentials`).
+
+**Browser differences** are kept in a few places: `manifest.json` (Chrome's service worker and Firefox's event
+page side by side, Firefox's add-on id; `tools/build.mjs` leaves the other browser's keys out of each package),
+`bg/main.js` (clipboard clearing), `bg/auth.js` (security-key relying party) and `content/page.js`
+(IntersectionObserver v2 where available).
+
+**Login** runs in a normal browser window (the popup UI at 800×600; the browser shows its own security-key and PIN prompt there as usual); the settings page only holds server URL and email.
+The security-key step of a login uses Vaultwarden's own `webauthn-connector.html`, framed in that window (WebAuthn
+is bound to the server's domain). Unlocking, including with a security key registered for VaultConnect, happens in the
+toolbar popup.
+
+**Development only:** tests and tools use Node built-ins only (`node:test`, `node:crypto` as reference
+Argon2, `child_process` to drive Chromium via CDP and Firefox via WebDriver BiDi); `make-icons.py` uses the
+Python standard library.
+
+</details>
+
+<details>
+<summary><b>Rules for changes</b></summary>
+
+- Prefer what the browser or Node already provides. A new third-party dependency needs a clear reason and is
+  discussed before it is added.
+- Third-party code is vendored (no CDN, no npm install at build time), pinned, checksummed in its
+  `VENDOR.md` and covered by a test.
+- `src/core/` stays free of extension APIs; extension APIs live in `src/bg/` (and the pages' messaging).
+- Browser-specific code stays in the places listed above.
+- Raise `API_LEVEL` in `src/core/version.js` whenever messages between pages and the background change. Unpacked
+  extensions load new pages from disk while the old background keeps running; the level check makes outdated
+  pages show a reload button instead of half-working.
+- Every message a page sends needs a background handler (`tests/handlers.test.mjs` checks this).
+
+</details>
+
+<details>
+<summary><b>Tests</b></summary>
+
+```
+node --test tests/                       # unit tests, no server needed
+```
+
+The end-to-end tests drive real browsers (Chromium and Firefox, headless) against a Vaultwarden server:
+
+```
+node tests/run-e2e.mjs                    # all suites, local server, 4 at a time (about 70 s)
+node tests/run-e2e.mjs chromium passkey   # a selection
+node tests/run-e2e.mjs --jobs=2           # fewer browsers at once
+```
+
+By default the runner starts a **throwaway Vaultwarden** in Docker (`vaultwarden/server`, pinned in
+`tests/lib/local-server.mjs`) on `https://vault.localhost` with a random port, creates a fresh account for every
+suite (with two organisations, three collections and two logins) and removes everything afterwards. The login and
+unauthenticated rate limits are lifted there, so the suites run in parallel without waiting. HTTPS uses a throwaway certificate authority
+(2 days, made with `openssl`) that Node, Chromium and the Firefox test profile (`certutil` from NSS) trust for
+the run. Needs: Docker, `openssl`, `certutil`, Chromium, Firefox. A suite that hangs is stopped after 5 minutes.
+
+Against a real server instead (one suite after the other, with pauses for its login rate limit and an automatic
+retry in each suite, `tests/lib/ratelimit.mjs`):
+
+```
+cp tests/remote.env.example .local/remote.env      # once; fill in a test account (.local/ is git-ignored)
+node tests/run-e2e.mjs --remote [suite …] [--pause=60]
+node tests/e2e-chromium.mjs                        # a single suite, same configuration
+```
+
+Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNECT_PASSWORD`) take precedence over the file.
+
+| File | Covers |
+|---|---|
+| `e2e-chromium.mjs` | main flows in Chromium: fill, add/edit/delete, organisations, live sync, on-page key, clickjacking, settings |
+| `e2e-firefox.mjs` | main flows in Firefox |
+| `e2e-webauthn.mjs`, `e2e-webauthn-firefox.mjs` | two-step login with a security key (virtual key; Firefox also with the login window losing focus) |
+| `e2e-keyunlock.mjs`, `e2e-keyunlock-firefox.mjs` | registering a security key and unlocking with it (Firefox: virtual key over Marionette, built-in, no geckodriver) |
+| `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
+| `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
+| `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
+| `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
+| `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |
+| `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries |
+
+They create and delete their own items and never write credentials to disk. `e2e-webauthn` (and its Firefox
+twin) adds a temporary security key to the account and removes it again; on a real server it refuses to run if
+the account already has keys.
+
+</details>
+
+## Licence
+
+Copyright © 2026 the VaultConnect authors.
+
+VaultConnect is free software under the **GNU Affero General Public License**, version 3 or (at your option) any later
+version. It comes without any warranty. See [`LICENSE`](LICENSE).
+
+`vendor/hash-wasm` is MIT-licensed (see `vendor/hash-wasm/LICENSE`).

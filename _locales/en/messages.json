@@ -1,0 +1,1159 @@
+{
+  "extName": {
+    "message": "VaultConnect"
+  },
+  "extDesc": {
+    "message": "Lightweight connector for Vaultwarden"
+  },
+  "cmdOpen": {
+    "message": "Open VaultConnect"
+  },
+  "cmdFill": {
+    "message": "Fill login on this page (press again for the next match)"
+  },
+  "cmdLock": {
+    "message": "Lock the vault"
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "account": {
+    "message": "Account"
+  },
+  "serverUrl": {
+    "message": "Server URL"
+  },
+  "email": {
+    "message": "Email"
+  },
+  "masterPassword": {
+    "message": "Master password"
+  },
+  "totpCode": {
+    "message": "Authenticator code"
+  },
+  "rememberDevice": {
+    "message": "Remember this device (skip two-factor next time)"
+  },
+  "logIn": {
+    "message": "Log in"
+  },
+  "logOut": {
+    "message": "Log out"
+  },
+  "loggingIn": {
+    "message": "Logging in…"
+  },
+  "loggedInAs": {
+    "message": "Logged in as $EMAIL$ on $SERVER$",
+    "placeholders": {
+      "email": {
+        "content": "$1"
+      },
+      "server": {
+        "content": "$2"
+      }
+    }
+  },
+  "twoFactorNeeded": {
+    "message": "Enter the code from your authenticator app."
+  },
+  "twoFactorUnsupported": {
+    "message": "This account only offers two-factor methods VaultConnect does not support (supported: authenticator app, security key)."
+  },
+  "notSetUp": {
+    "message": "VaultConnect is not set up yet."
+  },
+  "openSettings": {
+    "message": "Open settings"
+  },
+  "unlock": {
+    "message": "Unlock"
+  },
+  "unlocking": {
+    "message": "Unlocking…"
+  },
+  "lock": {
+    "message": "Lock"
+  },
+  "syncNow": {
+    "message": "Sync now"
+  },
+  "synced": {
+    "message": "Synced: $COUNT$ logins",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "search": {
+    "message": "Search"
+  },
+  "thisSite": {
+    "message": "This site"
+  },
+  "allItems": {
+    "message": "All logins"
+  },
+  "noItems": {
+    "message": "No logins found"
+  },
+  "fill": {
+    "message": "Fill"
+  },
+  "copyUsername": {
+    "message": "Copy username"
+  },
+  "copyPassword": {
+    "message": "Copy password"
+  },
+  "copyTotp": {
+    "message": "Copy TOTP"
+  },
+  "copied": {
+    "message": "Copied"
+  },
+  "copiedClears": {
+    "message": "Copied – clipboard clears in $SECONDS$ s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "confirmMismatch": {
+    "message": "This login is not saved for $HOST$. Fill anyway?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "confirmInsecure": {
+    "message": "$HOST$ is not using https. Fill anyway?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "confirmPattern": {
+    "message": "This login matches $HOST$ only through a regular-expression rule. Fill anyway?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "yes": {
+    "message": "Fill anyway"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "behaviour": {
+    "message": "Behaviour"
+  },
+  "autoLock": {
+    "message": "Lock automatically after inactivity"
+  },
+  "onRestartOnly": {
+    "message": "Only when the browser restarts"
+  },
+  "minutes": {
+    "message": "$N$ minutes",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "clipboardClear": {
+    "message": "Clear clipboard after copying"
+  },
+  "never": {
+    "message": "Never"
+  },
+  "seconds": {
+    "message": "$N$ seconds",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "onPage": {
+    "message": "Integration"
+  },
+  "shortcuts": {
+    "message": "Keyboard shortcuts"
+  },
+  "shortcutsHint": {
+    "message": "Change them at chrome://extensions/shortcuts"
+  },
+  "decryptFailures": {
+    "message": "$COUNT$ items could not be decrypted",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "v2Warning": {
+    "message": "This account uses the new V2 encryption. VaultConnect does not fully support it yet."
+  },
+  "addLogin": {
+    "message": "Add login"
+  },
+  "name": {
+    "message": "Name"
+  },
+  "username": {
+    "message": "Username"
+  },
+  "password": {
+    "message": "Password"
+  },
+  "notes": {
+    "message": "Notes"
+  },
+  "save": {
+    "message": "Save"
+  },
+  "saved": {
+    "message": "Saved"
+  },
+  "showPassword": {
+    "message": "Show / hide password"
+  },
+  "generate": {
+    "message": "Generate password"
+  },
+  "nothingToCopy": {
+    "message": "Nothing to copy"
+  },
+  "filter": {
+    "message": "Show"
+  },
+  "filterAll": {
+    "message": "All items"
+  },
+  "filterFavorites": {
+    "message": "Favorites"
+  },
+  "filterPersonal": {
+    "message": "My vault"
+  },
+  "filterFolders": {
+    "message": "Folders"
+  },
+  "filterNoFolder": {
+    "message": "No folder"
+  },
+  "filterAllOrg": {
+    "message": "All in $ORG$",
+    "placeholders": {
+      "org": {
+        "content": "$1"
+      }
+    }
+  },
+  "editLogin": {
+    "message": "Edit login"
+  },
+  "viewLogin": {
+    "message": "View login"
+  },
+  "viewOnly": {
+    "message": "You can only view this item."
+  },
+  "totpKey": {
+    "message": "Authenticator key (TOTP)"
+  },
+  "websites": {
+    "message": "Websites"
+  },
+  "addWebsite": {
+    "message": "+ Add website"
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "folder": {
+    "message": "Folder"
+  },
+  "noFolder": {
+    "message": "No folder"
+  },
+  "favorite": {
+    "message": "Favorite"
+  },
+  "myVault": {
+    "message": "My vault"
+  },
+  "delete": {
+    "message": "Delete"
+  },
+  "confirmDelete": {
+    "message": "Really delete?"
+  },
+  "deleted": {
+    "message": "Moved to trash"
+  },
+  "edit": {
+    "message": "Edit"
+  },
+  "passwordHidden": {
+    "message": "Hidden by your organisation"
+  },
+  "extraKept": {
+    "message": "Kept unchanged: $LIST$",
+    "placeholders": {
+      "list": {
+        "content": "$1"
+      }
+    }
+  },
+  "customFields": {
+    "message": "$N$ custom fields",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeysKept": {
+    "message": "$N$ passkeys",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "attachmentsKept": {
+    "message": "$N$ attachments",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveSync": {
+    "message": "Live sync"
+  },
+  "liveSyncHint": {
+    "message": "Keep a connection to the server and update the vault immediately when something changes (uses Vaultwarden's notification hub)."
+  },
+  "newItems": {
+    "message": "New logins"
+  },
+  "newItemsOwner": {
+    "message": "Save new logins to"
+  },
+  "newItemsCollections": {
+    "message": "Collections for new logins"
+  },
+  "unlockToChoose": {
+    "message": "Unlock VaultConnect to choose an organisation."
+  },
+  "noWritableCollections": {
+    "message": "You cannot add items to any collection of this organisation."
+  },
+  "updatedReload": {
+    "message": "VaultConnect was updated. Reload the extension to finish the update."
+  },
+  "reloadExtension": {
+    "message": "Reload VaultConnect"
+  },
+  "noItemsHere": {
+    "message": "Nothing here yet. Add a login with +."
+  },
+  "onPageIntro": {
+    "message": "All options are off by default. VaultConnect only adds anything to a page while you are in a login field, or when the site itself asks for a passkey."
+  },
+  "keyInFields": {
+    "message": "Show a key in login fields on sites where I have logins"
+  },
+  "keyInFieldsHint": {
+    "message": "Click the key (or press Alt+↓ in the field) to pick a login. Sign-up fields get the key to generate a password."
+  },
+  "savePrompt": {
+    "message": "Offer to save new or changed logins"
+  },
+  "savePromptHint": {
+    "message": "After you sign in with a new or changed password, the VaultConnect icon shows a small +. Open VaultConnect to save it."
+  },
+  "onPagePermission": {
+    "message": "These options need access to all websites. The browser asks for it when you turn one on. Already open tabs pick it up after a reload."
+  },
+  "onPageDenied": {
+    "message": "Access to websites was not granted, so this option stays off."
+  },
+  "blockedHosts": {
+    "message": "VaultConnect stays off on (no key, no save prompt, no passkeys)"
+  },
+  "notNow": {
+    "message": "Not now"
+  },
+  "pendingAddTitle": {
+    "message": "Save login for $HOST$?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "pendingUpdateTitle": {
+    "message": "Update password for $NAME$?",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "pendingAs": {
+    "message": "as $USER$",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      }
+    }
+  },
+  "updatePassword": {
+    "message": "Update"
+  },
+  "passwordUpdated": {
+    "message": "Password updated"
+  },
+  "kdfWeaker": {
+    "message": "The server now asks for weaker key settings than before ($FROM$ → $TO$). If you did not change this yourself in the web vault, do not continue: the server may be compromised.",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      },
+      "to": {
+        "content": "$2"
+      }
+    }
+  },
+  "logInAnyway": {
+    "message": "I changed it – log in"
+  },
+  "iconOff": {
+    "message": "VaultConnect – not logged in"
+  },
+  "iconLocked": {
+    "message": "VaultConnect – locked ($EMAIL$)",
+    "placeholders": {
+      "email": {
+        "content": "$1"
+      }
+    }
+  },
+  "iconUnlocked": {
+    "message": "VaultConnect – unlocked ($EMAIL$)",
+    "placeholders": {
+      "email": {
+        "content": "$1"
+      }
+    }
+  },
+  "about": {
+    "message": "Toolbar icon: $ICON$.",
+    "placeholders": {
+      "icon": {
+        "content": "$1"
+      }
+    }
+  },
+  "iconState_off": {
+    "message": "grey, not logged in"
+  },
+  "iconState_locked": {
+    "message": "yellow, locked"
+  },
+  "iconState_unlocked": {
+    "message": "blue, unlocked"
+  },
+  "troubleshooting": {
+    "message": "Troubleshooting"
+  },
+  "debugLog": {
+    "message": "Debug log of the background communication"
+  },
+  "debugLogHint": {
+    "message": "Records requests to the server, sync and live-sync events, lock state and messages between VaultConnect's parts. Never passwords, keys, tokens, usernames or item contents. Kept in memory only and cleared when you turn it off or close the browser."
+  },
+  "copyLog": {
+    "message": "Copy log"
+  },
+  "clearLog": {
+    "message": "Clear"
+  },
+  "logEmpty": {
+    "message": "No entries yet."
+  },
+  "logEntries": {
+    "message": "$N$ entries",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "logCopied": {
+    "message": "Copied"
+  },
+  "cmdAdd": {
+    "message": "Add a new login"
+  },
+  "securityKey": {
+    "message": "Security key"
+  },
+  "securityKeyNeeded": {
+    "message": "Insert your security key and click the button below, then touch the key when it blinks (enter its PIN if asked). The button comes from your Vaultwarden server."
+  },
+  "securityKeyUse": {
+    "message": "Use security key"
+  },
+  "securityKeyWaiting": {
+    "message": "Waiting for security key…"
+  },
+  "securityKeyFailed": {
+    "message": "Security key not accepted: $MSG$",
+    "placeholders": {
+      "msg": {
+        "content": "$1"
+      }
+    }
+  },
+  "securityKeyRetry": {
+    "message": "The browser did not ask the security key (window not in front, timed out or cancelled). Click \"Use security key\" to try again."
+  },
+  "securityKeyNoConnector": {
+    "message": "The server did not load its security-key page (webauthn-connector.html). Is the web vault enabled on the server?"
+  },
+  "useAuthenticatorInstead": {
+    "message": "Use authenticator app instead"
+  },
+  "useSecurityKeyInstead": {
+    "message": "Use security key instead"
+  },
+  "passkey": {
+    "message": "Passkey"
+  },
+  "pkSignInTo": {
+    "message": "Sign in to "
+  },
+  "pkSaveFor": {
+    "message": "Save a passkey for "
+  },
+  "pkAs": {
+    "message": "Account: $USER$",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      }
+    }
+  },
+  "pkSignIn": {
+    "message": "Sign in"
+  },
+  "pkSave": {
+    "message": "Save passkey"
+  },
+  "pkUseBrowser": {
+    "message": "Use browser or security key"
+  },
+  "pkNewItem": {
+    "message": "New login item"
+  },
+  "pkInPersonal": {
+    "message": "In your personal vault"
+  },
+  "pkInOrg": {
+    "message": "In $ORG$",
+    "placeholders": {
+      "org": {
+        "content": "$1"
+      }
+    }
+  },
+  "pkAddTo": {
+    "message": "Add to this login"
+  },
+  "pkExisting": {
+    "message": "This account already has a passkey in VaultConnect. Use it to sign in."
+  },
+  "pkNone": {
+    "message": "VaultConnect has no passkey for this site."
+  },
+  "pkLocked": {
+    "message": "Unlock VaultConnect to continue."
+  },
+  "pkGone": {
+    "message": "This request has ended. You can close this window."
+  },
+  "pkOk": {
+    "message": "OK"
+  },
+  "passkeysSetting": {
+    "message": "Use VaultConnect for passkeys"
+  },
+  "passkeysHint": {
+    "message": "When a site creates or asks for a passkey, VaultConnect offers to save or use one from your vault. You can always choose your browser or a security key instead. Needs access to all sites."
+  },
+  "close": {
+    "message": "Close"
+  },
+  "unlockWithKey": {
+    "message": "Unlock with security key"
+  },
+  "keysIntro": {
+    "message": "Unlock VaultConnect with a FIDO2 security key (e.g. YubiKey 5) and its PIN instead of the master password. VaultConnect stores your vault key encrypted with a secret only the key can produce (WebAuthn PRF). Logging in still needs the master password, which always works too."
+  },
+  "keyName": {
+    "message": "Name"
+  },
+  "keyNamePlaceholder": {
+    "message": "e.g. YubiKey blue"
+  },
+  "keyAdd": {
+    "message": "Add security key"
+  },
+  "keysLocked": {
+    "message": "Unlock VaultConnect to add a security key."
+  },
+  "keyAdded": {
+    "message": "added $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "keyErr_noPrf": {
+    "message": "This key cannot unlock VaultConnect: it does not support the PRF (hmac-secret) extension."
+  },
+  "keyErr_noUv": {
+    "message": "The key did not check a PIN. Set a FIDO2 PIN on the key and try again."
+  },
+  "keyErr_wrongKey": {
+    "message": "A different key answered. Use the key you just registered."
+  },
+  "keyErr_none": {
+    "message": "No security key is registered for unlocking."
+  },
+  "keyErr_cancelled": {
+    "message": "Cancelled, timed out, or the window was not in front. Try again."
+  },
+  "keyErr_known": {
+    "message": "This key is already registered."
+  },
+  "generator": {
+    "message": "Password generator"
+  },
+  "genLength": {
+    "message": "Length"
+  },
+  "genAmbiguous": {
+    "message": "Include look-alike characters (I O l 0 1)"
+  },
+  "genAgain": {
+    "message": "New example"
+  },
+  "genReset": {
+    "message": "Reset to defaults"
+  },
+  "genBits": {
+    "message": "Strength ≈ $BITS$ bits",
+    "placeholders": {
+      "bits": {
+        "content": "$1"
+      }
+    }
+  },
+  "security": {
+    "message": "Security"
+  },
+  "features": {
+    "message": "Features"
+  },
+  "advanced": {
+    "message": "Advanced"
+  },
+  "shortcutsHintFirefox": {
+    "message": "Change them in about:addons → gear icon → Manage Extension Shortcuts."
+  },
+  "shortcutNone": {
+    "message": "not set"
+  },
+  "shortcutInPopup": {
+    "message": "In the popup: add a new login with"
+  },
+  "unlockOnStartup": {
+    "message": "Ask to unlock when the browser starts"
+  },
+  "unlockOnStartupHint": {
+    "message": "Opens the unlock popup right after the browser starts. If the browser does not allow that, VaultConnect opens a small window instead, which closes after unlocking."
+  },
+  "needLogin": {
+    "message": "Available after you log in."
+  },
+  "serverLogin": {
+    "message": "Server Login"
+  },
+  "notLoggedIn": {
+    "message": "Not logged in"
+  },
+  "liveConnected": {
+    "message": "Live sync connected"
+  },
+  "liveConnecting": {
+    "message": "Live sync connecting…"
+  },
+  "livePausedLocked": {
+    "message": "Live sync paused while locked"
+  },
+  "liveOff": {
+    "message": "Live sync off"
+  },
+  "liveNotLoggedIn": {
+    "message": "Not connected"
+  },
+  "statistics": {
+    "message": "Statistics"
+  },
+  "stats": {
+    "message": "Stats"
+  },
+  "statLogins": {
+    "message": "Logins"
+  },
+  "statPasskeys": {
+    "message": "Passkeys"
+  },
+  "statFolders": {
+    "message": "Folders"
+  },
+  "statOrgs": {
+    "message": "Organisations"
+  },
+  "statCollections": {
+    "message": "Collections"
+  },
+  "statLastSync": {
+    "message": "Last sync"
+  },
+  "unlockForStats": {
+    "message": "Unlock VaultConnect to see the numbers."
+  },
+  "loggedInLocked": {
+    "message": "Logged in as $EMAIL$ on $SERVER$ · locked",
+    "placeholders": {
+      "email": {
+        "content": "$1"
+      },
+      "server": {
+        "content": "$2"
+      }
+    }
+  },
+  "changeServerEmail": {
+    "message": "Change server or email"
+  },
+  "serverPermissionDenied": {
+    "message": "VaultConnect needs permission to reach this server."
+  },
+  "startupSync": {
+    "message": "Startup and sync"
+  },
+  "keyContinueWindowHint": {
+    "message": "Your server asks for your security key. This step opens in a browser window (it cannot run inside the popup); you do not need to enter the master password again."
+  },
+  "keyContinueWindow": {
+    "message": "Use security key"
+  },
+  "continue": {
+    "message": "Continue"
+  },
+  "enterMasterPassword": {
+    "message": "Enter your master password."
+  },
+  "loginInWindowHint": {
+    "message": "Log in opens a VaultConnect browser window for your master password (and, if your account uses one, your security key). VaultConnect never stores your master password."
+  },
+  "keyActivate": {
+    "message": "Activate (PIN + touch)"
+  },
+  "preferKeyUnlock": {
+    "message": "Prefer the security key for unlocking"
+  },
+  "preferKeyUnlockHint": {
+    "message": "When a security key is registered, the popup asks for it right away. The master password stays available below."
+  },
+  "keyAddTitle": {
+    "message": "Add a security key"
+  },
+  "keyStepRegister": {
+    "message": "Register"
+  },
+  "keyStepActivate": {
+    "message": "Activate"
+  },
+  "keyStepDone": {
+    "message": "Done"
+  },
+  "keyAddLocked": {
+    "message": "Unlock VaultConnect first, then add the security key again from the settings."
+  },
+  "keyRegisterLead": {
+    "message": "Give the key a name, then register it."
+  },
+  "keyRegisterHint": {
+    "message": "The browser asks for the key’s PIN and a touch. Keys without a PIN are asked to set one."
+  },
+  "keyRegisterBtn": {
+    "message": "Register key"
+  },
+  "keyActivateLead": {
+    "message": "Registered. One more confirmation activates unlocking."
+  },
+  "keyActivateHint": {
+    "message": "This key hands out its secret only when signing in. Enter the PIN and touch the key once more."
+  },
+  "keyDoneHint": {
+    "message": "Unlock VaultConnect with this key from the popup. The master password always works too."
+  },
+  "keyAddedNamed": {
+    "message": "“$NAME$” can now unlock VaultConnect.",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "keyNamePlaceholderShort": {
+    "message": "Security key"
+  },
+  "keyErr_busy": {
+    "message": "Another security-key request is still running (perhaps in another VaultConnect window). Wait a moment and try again."
+  },
+  "keyNeedFocus": {
+    "message": "Click into this window to continue."
+  },
+  "keyTouchNow": {
+    "message": "Touch your security key when it blinks (enter its PIN if asked)."
+  },
+  "keyErr_refused": {
+    "message": "The browser refused the request (SecurityError). In Firefox, VaultConnect needs access to your Vaultwarden server's site (granted at login); a security-key request still running elsewhere causes this too."
+  },
+  "logOutLockedConfirm": {
+    "message": "Log out? This removes this browser's copy of the vault and its unlock keys. Click again to log out."
+  },
+  "repromptTitle": {
+    "message": "Confirm it's you"
+  },
+  "repromptText": {
+    "message": "“$NAME$” asks for your master password again.",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "repromptConfirm": {
+    "message": "Confirm"
+  },
+  "repromptBadge": {
+    "message": "Asks for the master password"
+  },
+  "settingsSections": {
+    "message": "Settings sections"
+  },
+  "tabGeneral": {
+    "message": "General"
+  },
+  "tabOrganize": {
+    "message": "Organize"
+  },
+  "orgTreeLabel": {
+    "message": "Folders, organisations and collections"
+  },
+  "orgSearch": {
+    "message": "Search items"
+  },
+  "moveTo": {
+    "message": "Move to…"
+  },
+  "orgEmpty": {
+    "message": "Nothing here yet. Drag items onto this folder or collection on the left."
+  },
+  "orgHelp": {
+    "message": "Drag items, or select several and drag them together, onto a folder or collection. Folders are yours alone and work for every item; collections belong to an organisation. “Move to…” does the same without a mouse."
+  },
+  "orgNeedUnlock": {
+    "message": "Unlock VaultConnect to organize your items."
+  },
+  "orgAllItems": {
+    "message": "All items"
+  },
+  "orgMyFolders": {
+    "message": "My folders"
+  },
+  "orgNewFolder": {
+    "message": "New folder"
+  },
+  "orgRenameFolder": {
+    "message": "Rename folder"
+  },
+  "orgRenameFolderNamed": {
+    "message": "Rename folder “$P1$”",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgDeleteFolder": {
+    "message": "Delete folder"
+  },
+  "orgDeleteFolderNamed": {
+    "message": "Delete folder “$P1$”",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgDeleteTitle": {
+    "message": "Delete the folder “$P1$”?",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgDeleteText": {
+    "message": "Its $P1$ item(s) stay in your vault, without a folder.",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgFolderCreated": {
+    "message": "Folder “$P1$” created",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgFolderRenamed": {
+    "message": "Folder renamed to “$P1$”",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgFolderDeleted": {
+    "message": "Folder “$P1$” deleted",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgPersonal": {
+    "message": "Personal"
+  },
+  "orgSelect": {
+    "message": "Select $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgSelected": {
+    "message": "$P1$ selected",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgDragCount": {
+    "message": "$P1$ item(s)",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgRemoveFrom": {
+    "message": "Remove from $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgRemoveFromNamed": {
+    "message": "Remove $P1$ from $P2$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      }
+    }
+  },
+  "orgRemoved": {
+    "message": "$P1$ removed from $P2$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      }
+    }
+  },
+  "orgMovedFolder": {
+    "message": "$P1$ item(s) moved to folder $P2$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      }
+    }
+  },
+  "orgNoFolderDone": {
+    "message": "$P1$ item(s) taken out of their folder",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgMoveTitle": {
+    "message": "Move to $P1$?",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgMoveText": {
+    "message": "$P1$ personal item(s) will be moved into the collection $P2$ of $P3$.",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      },
+      "p3": {
+        "content": "$3"
+      }
+    }
+  },
+  "orgMoveNote": {
+    "message": "The organisation owns these items afterwards: its admins can see them, and you cannot move them back to your personal vault."
+  },
+  "orgMoveOk": {
+    "message": "Move to $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgToCollectionDone": {
+    "message": "$P1$ item(s) in $P2$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      }
+    }
+  },
+  "readOnly": {
+    "message": "Read-only"
+  },
+  "repromptTextMany": {
+    "message": "$P1$ items ask for your master password again.",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "organizeLink": {
+    "message": "Organize…"
+  },
+  "orgOwners": {
+    "message": "Owner"
+  },
+  "orgOwner": {
+    "message": "owner"
+  },
+  "orgOutTitle": {
+    "message": "Move out of $P1$?",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgOutText": {
+    "message": "$P1$ item(s) will be copied to $P2$ and then deleted in $P3$.",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      },
+      "p2": {
+        "content": "$2"
+      },
+      "p3": {
+        "content": "$3"
+      }
+    }
+  },
+  "orgOutNote": {
+    "message": "The server cannot move items out of an organisation, so VaultConnect copies them and deletes the originals. Everyone else in the organisation loses access to them, and this cannot be undone."
+  },
+  "orgOutAck": {
+    "message": "I understand: the items are deleted in $P1$ for everyone.",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgOutOk": {
+    "message": "Move to $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgToPersonalDone": {
+    "message": "$P1$ item(s) moved to your personal vault",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  }
+}

@@ -1,0 +1,702 @@
+// End-to-end test: loads VaultConnect into headless Chromium, logs in, lists, fills a local login form,
+// locks and unlocks. Credentials from env: VAULTCONNECT_SERVER, VAULTCONNECT_EMAIL, VAULTCONNECT_PASSWORD.
+// Usage: node tests/e2e-chromium.mjs [path-to-chromium]
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import http from 'node:http';
+import { encryptNewLogin } from '../src/core/vault.js';
+import { retryLogin } from './lib/ratelimit.mjs';
+import { credentials, reporter, extensionCopy, secondClient } from './lib/common.mjs';
+import { launchChromium, profileIn } from './lib/chromium.mjs';
+
+const { server, email, password } = credentials();
+const { check, finish } = reporter();
+/** A second, independent client (like another device) talking to the server directly. Logged in once. */
+const otherDevice = secondClient({ server, email, password }, 'vaultconnect-e2e-other');
+
+// Test copy of the extension: host permissions granted up front (no permission prompt in headless).
+const { work, ext, cleanup } = await extensionCopy({ server, allSites: true }); // on-page features need all sites
+
+// Local login page.
+const page = `<!doctype html><title>login</title><form><input id=u name=username autocomplete=username>
+<input id=p type=password name=password><button>Sign in</button></form>`;
+// /csp: login page with a strict Content-Security-Policy (no inline styles or scripts allowed).
+const cspPage = `<!doctype html><title>csp login</title><body style="margin:40px">
+<form action="/csp"><input id=u name=username autocomplete=username style="width:300px;height:32px">
+<br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px">
+<br><button id=go type=submit style="width:120px;height:32px">Sign in</button></form>`;
+const srv = http.createServer((q, r) => {
+  r.setHeader('content-type', 'text/html');
+  const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
+    <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  // Attack pages (clickjacking / harvesting)
+  if (q.url.startsWith('/jack-opacity')) { r.end(`<!doctype html><style>html{opacity:.02}</style><body style="margin:40px">${form}`); return; }
+  if (q.url.startsWith('/jack-overlay')) {
+    // Decoy in the browser's top layer (above any z-index), letting clicks through to what is below.
+    r.end(`<!doctype html><body style="margin:40px">${form}<div id=o popover=manual style="position:fixed;inset:0;width:100vw;height:100vh;margin:0;border:0;background:#fff;pointer-events:none;font:40px sans-serif">Click anywhere to win!</div>
+      <script>document.getElementById('o').showPopover()</script>`);
+    return;
+  }
+  if (q.url.startsWith('/jack-keys')) {
+    // The page opens the list and picks the entry with synthetic keys, then waits for
+    // the user's own Enter.
+    r.end(`<!doctype html><body style="margin:40px">${form}<script>
+      document.getElementById('p').addEventListener('focus', () => setTimeout(() => {
+        const p = document.getElementById('p');
+        p.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+        setTimeout(() => p.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })), 500);
+      }, 200));</script>`);
+    return;
+  }
+  if (q.url.startsWith('/jack-transform')) {
+    // The page moves our UI out of view with an inline style on the host element (Firefox has no IO v2).
+    r.end(`<!doctype html><body style="margin:40px">${form}<script>
+      new MutationObserver(() => { const h = document.querySelector('vaultconnect-ui'); if (h) h.style.setProperty('transform', 'translateX(-5000px)', 'important'); })
+        .observe(document.documentElement, { childList: true, subtree: true });</script>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-field')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username autocomplete=username style="width:300px;height:32px">
+      <div style="opacity:0"><input id=p type=password name=password style="width:300px;height:32px"></div>
+      <input id=p2 type=password style="position:absolute;left:-5000px;width:300px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/csp')) { r.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; form-action 'self'"); r.end(cspPage); return; }
+  r.end(page);
+}).listen(0, '127.0.0.1');
+await new Promise((r) => srv.once('listening', r));
+const loginUrl = `http://127.0.0.1:${srv.address().port}/login`;
+
+const browser = await launchChromium({ ext, profile: profileIn(work) });
+const { cdp, open, attach, evalIn, waitFor, extId } = browser;
+const created = [];
+
+try {
+  check('extension loaded', !!extId, extId);
+
+  const msg = (s, type, payload = {}) => evalIn(s, `chrome.runtime.sendMessage(${JSON.stringify({ type, ...payload })})`);
+
+  const opts = await open(`chrome-extension://${extId}/src/options/options.html`);
+  check('options page renders i18n', (await evalIn(opts, `document.querySelector('h2').textContent`)) === 'Account');
+
+  let r = await msg(opts, 'status');
+  check('initial status: not configured', r.ok && !r.data.configured);
+  const iconTitle = () => evalIn(opts, `chrome.action.getTitle({})`);
+  // Debug log on for the whole run; checked for secrets at the end.
+  r = await msg(opts, 'setSettings', { settings: { debugLog: true } });
+  check('debug log can be enabled', r.ok && r.data.debugLog === true);
+  const about = await evalIn(opts, `new Promise(r => setTimeout(() => r(document.getElementById('about').textContent), 300))`);
+  check('settings page shows the icon state', /^Toolbar icon: grey/.test(about), about);
+  const title = await evalIn(opts, `(() => { const a = document.getElementById('home'); return JSON.stringify({ href: a.href, target: a.target, rel: a.rel, version: document.getElementById('version').textContent, manifest: chrome.runtime.getManifest() }); })()`);
+  const tt = JSON.parse(title);
+  check('settings title links to the project', tt.href === tt.manifest.homepage_url && /^https:\/\/github\.com\//.test(tt.href) && tt.target === '_blank' && tt.rel.includes('noopener'), title);
+  check('settings title shows the version', tt.version === tt.manifest.version && /^\d+\.\d+\.\d+$/.test(tt.version), tt.version);
+  check('icon: grey "not logged in" before login', (await iconTitle()) === 'VaultConnect – not logged in', await iconTitle());
+
+  // Argon2id inside the extension (WebAssembly under the extension CSP), Bitwarden default settings
+  const a2 = await evalIn(opts, `import(chrome.runtime.getURL('src/core/crypto.js')).then(async (m) => {
+    const t0 = performance.now();
+    const mk = await m.makeMasterKey('correct horse battery staple', 'user@example.com', { kdfType: 1, iterations: 3, memory: 64, parallelism: 4 });
+    return { hex: [...mk].map(b => b.toString(16).padStart(2, '0')).join(''), ms: Math.round(performance.now() - t0) };
+  })`);
+  const { argon2Sync, createHash } = await import('node:crypto');
+  const a2ref = argon2Sync('argon2id', { message: Buffer.from('correct horse battery staple'), nonce: createHash('sha256').update('user@example.com').digest(), passes: 3, memory: 65536, parallelism: 4, tagLength: 32 }).toString('hex');
+  check('Argon2id in Chromium matches reference (64 MiB, 3 passes, 4 threads)', a2.hex === a2ref, `${a2.ms} ms`);
+
+  const t0 = Date.now();
+  r = await retryLogin(() => msg(opts, 'login', { server, email, password }));
+  check('login + sync', r.ok && r.data.ok, r.ok ? `${r.data.items} logins, ${Date.now() - t0} ms` : r.error);
+
+  r = await msg(opts, 'status');
+  check('status: unlocked', r.ok && r.data.unlocked);
+  check('icon: blue "unlocked" after login', /^VaultConnect – unlocked \(/.test(await iconTitle()), await iconTitle());
+  r = await msg(opts, 'status');
+  check('icon image applied without error (unlocked)', r.data.icon === 'unlocked' && !r.data.iconError, JSON.stringify({ icon: r.data.icon, err: r.data.iconError }));
+
+  const stored = await evalIn(opts, `chrome.storage.local.get(null).then(JSON.stringify)`);
+  check('no plaintext secrets in storage.local', !stored.includes(password) && !/"name":"Hello"/.test(stored));
+  const lay = await evalIn(opts, `chrome.storage.local.get(null).then((l) => ({ enc: typeof l.tokens === 'string' && l.tokens.startsWith('2.'),
+    plain: !!l.account?.tokens, jwt: /eyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}\\./.test(JSON.stringify(l)) /* JWT: header.payload. (the encrypted vault is long base64 and can contain 'eyJ' by chance) */, keys: Object.keys(l).sort().join() }))`);
+  check('server tokens stored encrypted (no plain token in storage.local)', lay.enc && !lay.plain && !lay.jwt, lay.keys);
+
+  // Fill into the local login page
+  const login = await open(loginUrl);
+  await cdp('Target.activateTarget', { targetId: login.targetId });
+  r = await msg(opts, 'list');
+  const item = r.data?.items?.[0];
+  check('list returns items', !!item, item ? `${item.name}` : r.error);
+
+  r = await msg(opts, 'fill', { id: item.id });
+  check('fill asks for confirmation on non-matching site', r.ok && r.data.confirm === 'insecure' || r.data?.confirm === 'mismatch', JSON.stringify(r.data ?? r.error));
+  const asked = r.data;
+  r = await msg(opts, 'fill', { id: item.id, confirmed: true });
+  check('a bare "confirmed: true" is not a confirmation (must name tab and origin)', r.ok && !!r.data.confirm, JSON.stringify(r.data ?? r.error));
+  r = await msg(opts, 'fill', { id: item.id, confirmed: { tabId: asked.tabId, origin: asked.origin } });
+  check('confirmed fill', r.ok && r.data.ok, JSON.stringify(r.data ?? r.error));
+  const vals = await evalIn(login, `[document.getElementById('u').value, document.getElementById('p').value.length]`);
+  check('fields filled', vals[0].length > 0 && vals[1] > 0, `username="${vals[0]}", password length ${vals[1]}`);
+
+  r = await msg(opts, 'secret', { id: item.id, field: 'username' });
+  check('secret(username)', r.ok && r.data.value === vals[0]);
+
+  // Lock / unlock
+  await msg(opts, 'lock');
+  r = await msg(opts, 'list');
+  check('list refused when locked', !r.ok && r.error === 'Locked');
+  check('icon: lock badge "locked" after lock', /^VaultConnect – locked \(/.test(await iconTitle()), await iconTitle());
+  r = await msg(opts, 'status');
+  check('icon image applied without error (locked)', r.data.icon === 'locked' && !r.data.iconError, JSON.stringify({ icon: r.data.icon, err: r.data.iconError }));
+  r = await msg(opts, 'unlock', { password: 'wrong-password' });
+  check('wrong password rejected', !r.ok, r.error);
+  const t1 = Date.now();
+  r = await msg(opts, 'unlock', { password });
+  check('unlock', r.ok, `${Date.now() - t1} ms`);
+  check('icon: back to "unlocked" after unlock', /^VaultConnect – unlocked/.test(await iconTitle()));
+
+  // Service worker restart: state must come back from storage.session
+  const { targetInfos } = await cdp('Target.getTargets');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.includes(extId));
+  const stopped = await cdp('Target.closeTarget', { targetId: sw.targetId }).then((x) => x.success, () => false);
+  await new Promise((res) => setTimeout(res, 1000));
+  const still = (await cdp('Target.getTargets')).targetInfos.some((t) => t.targetId === sw.targetId);
+  check('service worker stopped', stopped && !still);
+  r = await msg(opts, 'list');
+  check('state restored after worker restart', r.ok && r.data.items.length > 0, r.error ?? '');
+
+  // Popup: icons render as SVG, and "Add login" creates an encrypted item on the server
+  const popup = await open(`chrome-extension://${extId}/src/popup/popup.html`);
+  await new Promise((res) => setTimeout(res, 800));
+  const svgCount = await evalIn(popup, `document.querySelectorAll('#v-list header button.icon svg').length`);
+  check('header icons are SVG', svgCount === 4, `${svgCount} svg icons`);
+  const rowIcons = await evalIn(popup, `document.querySelectorAll('#items li[data-id] .acts svg').length`);
+  check('row action icons are SVG', rowIcons >= 3, `${rowIcons}`);
+  const stamp = Date.now();
+  const nameA = `VaultConnect e2e A ${stamp}`;
+  await evalIn(popup, `(async () => {
+    document.getElementById('add').click();
+    await new Promise(r => setTimeout(r, 400));
+    document.getElementById('f-name').value = ${JSON.stringify(nameA)};
+    document.getElementById('f-user').value = 'e2e-user';
+    document.getElementById('f-gen').click();
+    document.querySelector('#f-uris .uri input').value = '127.0.0.1';
+    document.getElementById('f-save').click();
+    await new Promise(r => setTimeout(r, 2500));
+  })()`);
+  const statusText = await evalIn(popup, `document.getElementById('status').textContent + ' ' + document.getElementById('f-err').textContent`);
+  check('add login (personal) saved via popup', /Saved/.test(statusText), statusText.trim());
+  r = await msg(opts, 'list');
+  const a = r.data?.items?.find((i) => i.name === nameA);
+  if (a) created.push(a.id);
+  check('new login in list, personal, matches its site', !!a && a.host === '127.0.0.1' && !a.organizationId);
+  r = await msg(opts, 'secret', { id: a?.id, field: 'password' });
+  const pwA = r.data?.value;
+  check('new login password decrypts (generated, 20 chars)', r.ok && pwA.length === 20, `${pwA?.length}`);
+
+  // Edit: change password and add a second website; history and other fields must survive
+  r = await msg(opts, 'item', { id: a.id });
+  const det = r.data;
+  r = await msg(opts, 'save', { id: a.id, item: { ...det, password: 'changed-pw-1', uris: [...det.uris, { uri: 'example.org', match: null }] } });
+  check('edit saved', r.ok, r.error ?? '');
+  r = await msg(opts, 'item', { id: a.id });
+  check('edit applied (password, 2 websites)', r.ok && r.data.password === 'changed-pw-1' && r.data.uris.length === 2 && r.data.uris[1].uri === 'https://example.org',
+    JSON.stringify(r.data?.uris));
+  const hist = await evalIn(opts, `chrome.storage.local.get('vault').then(v => (v.vault.ciphers.find(c => c.id === ${JSON.stringify(a.id)}).passwordHistory ?? []).length)`);
+  check('old password moved to password history', hist === 1, `${hist} entries`);
+
+  // Organisation support
+  r = await msg(opts, 'structure');
+  const org = r.data?.orgs?.find((o) => o.name === 'Test Family');
+  const col = org?.collections?.find((c) => !c.readOnly);
+  check('organisation + writable collection visible', !!org && !!col, org ? `${org.name} / ${col?.name}` : 'no org');
+  if (org && col) {
+    const nameB = `VaultConnect e2e B ${stamp}`;
+    r = await msg(opts, 'save', { item: { name: nameB, username: 'org-user', password: 'org-pw', uris: [{ uri: 'org.example' }], organizationId: org.id, collectionIds: [col.id] } });
+    check('create login in organisation', r.ok, r.error ?? '');
+    if (r.ok) created.push(r.data.id);
+    r = await msg(opts, 'list');
+    const b = r.data.items.find((i) => i.name === nameB);
+    check('org login listed with org name and collection', b?.organizationId === org.id && b.orgName === org.name && b.collectionIds.includes(col.id));
+    r = await msg(opts, 'secret', { id: b?.id, field: 'password' });
+    check('org login decrypts', r.data?.value === 'org-pw');
+    // The edit form shows where the item is in one line (no folder / owner / collection fields), no sideways scroll;
+    // saving from the form keeps owner and collections.
+    await evalIn(popup, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 900));
+    const form = await evalIn(popup, `(async () => {
+      const li = [...document.querySelectorAll('#items li[data-id]')].find((x) => x.dataset.id === ${JSON.stringify(b?.id)});
+      li.querySelector('.a-edit').click();
+      await new Promise((r) => setTimeout(r, 500));
+      const body = document.querySelector('#v-item .body');
+      const res = { where: document.getElementById('f-where').textContent, fields: ['f-folder', 'f-owner', 'f-cols'].filter((id) => document.getElementById(id)),
+        organize: !document.getElementById('f-organize').hidden, sideways: body.scrollWidth > body.clientWidth };
+      document.getElementById('f-notes').value = 'edited in the popup';
+      document.getElementById('f-save').click();
+      await new Promise((r) => setTimeout(r, 2500));
+      return res;
+    })()`);
+    check('edit form: one line "collection · organisation", no placement fields, "Organize…" link', form.where === `${col.name} · ${org.name}` && !form.fields.length && form.organize && !form.sideways, JSON.stringify(form));
+    r = await msg(opts, 'list');
+    const b2 = r.data.items.find((i) => i.id === b?.id);
+    check('saving from the popup keeps owner and collections', b2?.organizationId === org.id && b2.collectionIds.join() === col.id);
+    r = await msg(opts, 'save', { item: { name: 'x', organizationId: org.id, collectionIds: [] } });
+    check('org login without collection rejected', !r.ok, r.error);
+
+    // Editing keeps the owner: an organisation in the request does not move the item
+    r = await msg(opts, 'item', { id: a.id });
+    r = await msg(opts, 'save', { id: a.id, item: { ...r.data, organizationId: org.id, collectionIds: [col.id] } });
+    check('edit keeps a personal login personal', r.ok && !(await msg(opts, 'item', { id: a.id })).data?.organizationId, r.error ?? '');
+    // Move personal item A into the organisation (Organize tab)
+    r = await msg(opts, 'toCollection', { ids: [a.id], collectionId: col.id });
+    check('move personal login into organisation', r.ok && r.data.moved === 1, r.error ?? '');
+    r = await msg(opts, 'item', { id: a.id });
+    check('moved login decrypts with org key, history kept', r.data?.organizationId === org.id && r.data.password === 'changed-pw-1' && r.data.uris.length === 2);
+
+    // Default owner for new logins from settings
+    await msg(opts, 'setSettings', { settings: { newItemOrg: org.id, newItemCollections: [col.id] } });
+    r = await msg(opts, 'addDefaults');
+    check('settings: new logins default to organisation', r.data?.organizationId === org.id && r.data.collectionIds[0] === col.id);
+    await msg(opts, 'setSettings', { settings: { newItemOrg: null } });
+  }
+
+  // Live sync: another device creates an item; VaultConnect must pick it up without a manual sync
+  r = await msg(opts, 'status');
+  check('live sync connected', r.data?.connection === 'connected', r.data?.connection);
+  const other = await otherDevice();
+  const nameC = `VaultConnect e2e live ${stamp}`;
+  const cId = (await other.api.createCipher(await encryptNewLogin({ name: nameC, uris: [] }, other.userKey, { userId: other.userId }))).id;
+  created.push(cId);
+  let seen = false;
+  for (let i = 0; i < 20 && !seen; i++) {
+    await new Promise((res) => setTimeout(res, 250));
+    seen = (await msg(opts, 'list')).data.items.some((x) => x.id === cId);
+  }
+  check('live sync: item from other device appears', seen);
+  await other.api.deleteCipherPermanently(cId);
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) {
+    await new Promise((res) => setTimeout(res, 250));
+    gone = !(await msg(opts, 'list')).data.items.some((x) => x.id === cId);
+  }
+  check('live sync: deletion on other device appears', gone);
+
+  // Delete (trash)
+  r = await msg(opts, 'remove', { id: a.id });
+  r = await msg(opts, 'list');
+  check('delete moves login to trash', !r.data.items.some((i) => i.id === a.id));
+
+  // Popup keyboard behaviour: no preselection without a site match; arrows; type anywhere to search
+  {
+    await evalIn(popup, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 900));
+    await cdp('Target.activateTarget', { targetId: popup.targetId });
+    const selCount = () => evalIn(popup, `document.querySelectorAll('#items li.sel').length`);
+    const selName = () => evalIn(popup, `document.querySelector('#items li.sel .name')?.textContent ?? null`);
+    check('popup: nothing preselected when no login matches the page', (await selCount()) === 0, `${await selCount()} selected`);
+    const key = async (k, code, text) => {
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: code === 'ArrowDown' ? 40 : k.toUpperCase().charCodeAt(0), text }, popup.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code }, popup.sessionId);
+    };
+    await key('ArrowDown', 'ArrowDown');
+    const firstName = await evalIn(popup, `document.querySelector('#items li[data-id] .name').textContent`);
+    check('popup: arrow down selects the first entry', (await selName()) === firstName, await selName());
+    await evalIn(popup, `document.activeElement.blur(); document.body.focus()`);
+    for (const ch of 'hel') await key(ch, `Key${ch.toUpperCase()}`, ch);
+    await new Promise((res) => setTimeout(res, 150));
+    const q = await evalIn(popup, `[document.getElementById('q').value, document.activeElement?.id]`);
+    check('popup: typing outside the search box goes into it', q[0] === 'hel' && q[1] === 'q', JSON.stringify(q));
+    check('popup: with a search term the first hit is selected', (await selCount()) === 1 && /^Hello/.test(await selName()), await selName());
+
+    // Alt+Shift+K: the shortcut stores an intent and opens the popup, which opens "Add login"
+    await evalIn(opts, `chrome.storage.session.set({ popupIntent: { intent: 'add', at: Date.now(), pageUrl: 'https://www.example.org/login?x=1' } })`);
+    await evalIn(popup, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 1200));
+    const addView = await evalIn(popup, `[!document.getElementById('v-item').hidden, document.getElementById('item-title').textContent, document.getElementById('f-name').value, document.querySelector('#f-uris .uri input').value]`);
+    check('Alt+Shift+K intent opens "Add login" prefilled from the page', addView[0] && addView[1] === 'Add login' && addView[2] === 'example.org' && addView[3] === 'https://www.example.org', JSON.stringify(addView));
+    const left = await evalIn(opts, `chrome.storage.session.get('popupIntent').then(x => !!x.popupIntent)`);
+    check('intent is used once', left === false);
+    await evalIn(popup, `document.getElementById('item-back').click()`);
+    await new Promise((res) => setTimeout(res, 500));
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'n', code: 'KeyN', modifiers: 1, windowsVirtualKeyCode: 78 }, popup.sessionId);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'n', code: 'KeyN', modifiers: 1 }, popup.sessionId);
+    await new Promise((res) => setTimeout(res, 500));
+    const altN = await evalIn(popup, `[!document.getElementById('v-item').hidden, document.getElementById('item-title').textContent]`);
+    check('Alt+N in the popup opens "Add login"', altN[0] && altN[1] === 'Add login', JSON.stringify(altN));
+    await evalIn(popup, `document.getElementById('item-back').click()`);
+  }
+
+  // Popup: lock, then unlock through the popup UI (as a user does)
+  await msg(opts, 'lock');
+  await evalIn(popup, 'location.reload()').catch(() => {});
+  await new Promise((res) => setTimeout(res, 900));
+  await evalIn(popup, `(async () => {
+    document.getElementById('unlock-pw').value = ${JSON.stringify(password)};
+    document.getElementById('unlock-btn').click();
+    await new Promise(r => setTimeout(r, 2500));
+  })()`);
+  const unlockUi = await evalIn(popup, `({ err: document.getElementById('unlock-err').textContent, listShown: !document.getElementById('v-list').hidden, rows: document.querySelectorAll('#items li[data-id]').length })`);
+  check('popup UI unlock shows the list', !unlockUi.err && unlockUi.listShown && unlockUi.rows > 0, JSON.stringify(unlockUi));
+
+  // Popup renders the list, with filter
+  await evalIn(popup, 'location.reload()').catch(() => {});
+  await new Promise((res) => setTimeout(res, 900));
+  const rows = await evalIn(popup, `[...document.querySelectorAll('#items li[data-id] .name')].map(e => e.textContent)`);
+  check('popup lists items', rows.length > 0, JSON.stringify(rows));
+  const filterOpts = await evalIn(popup, `[...document.querySelectorAll('#filter option')].map(o => o.textContent.trim())`);
+  check('popup filter has vault structure', filterOpts.includes('My vault') && (!org || filterOpts.some((x) => x.includes(org.name))), JSON.stringify(filterOpts));
+  if (process.env.VAULTCONNECT_SCREENSHOT) {
+    // The popup is a fixed 400×560 frame; screenshot each view at that size.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 400, height: 560, deviceScaleFactor: 2, mobile: false }, popup.sessionId);
+    const shot = async (file) => writeFile(join(process.env.VAULTCONNECT_SCREENSHOT, file), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' }, popup.sessionId)).data, 'base64'));
+    await evalIn(popup, `document.querySelector('#items li[data-id]')?.classList.add('sel')`);
+    await shot('popup-list.png');
+    await evalIn(popup, `document.querySelector('#items li[data-id] .a-edit').click(); new Promise(r => setTimeout(r, 500))`);
+    await shot('popup-edit.png');
+    await msg(opts, 'lock');
+    await evalIn(popup, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 800));
+    await shot('popup-locked.png');
+    await msg(opts, 'unlock', { password });
+  }
+  const frame = await evalIn(popup, `(() => { const r = document.body.getBoundingClientRect(); return [r.width, r.height]; })()`);
+  check('popup frame is fixed at 400x560', frame[0] === 400 && frame[1] === 560, JSON.stringify(frame));
+
+  // ---------- On-page key and save prompt ----------
+  r = await msg(opts, 'save', { item: { name: 'Key test', username: 'key-user', password: 'key-pw', uris: [{ uri: '127.0.0.1' }], favorite: true } }); // favourite: first in the on-page list, whatever else the account holds
+  if (r.ok) created.push(r.data.id);
+  const keyItemId = r.data?.id;
+  r = await msg(opts, 'setSettings', { settings: { keyInFields: true, savePrompt: true } });
+  check('on-page features enabled (script registered)', r.ok && r.data.onPageActive === true, JSON.stringify(r.data ?? r.error));
+
+  const cspUrl = loginUrl.replace('/login', '/csp');
+  const pg = await open(cspUrl);
+  await cdp('Target.activateTarget', { targetId: pg.targetId });
+  await new Promise((res) => setTimeout(res, 600));
+  const mouse = async (x, y) => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, pg.sessionId);
+    }
+  };
+  // Username field focused: nothing until focus; key appears inside the field
+  const rectOf = (id) => evalIn(pg, `(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
+  const noUiBefore = await evalIn(pg, `!document.querySelector('vaultconnect-ui')`);
+  check('on-page: nothing added before a field is focused', noUiBefore);
+  const pr = await rectOf('p');
+  const injected = await evalIn(pg, `new Promise(r => setTimeout(() => r(!!document.querySelector('vaultconnect-ui') || 'script-not-checked'), 10))`);
+  void injected;
+  await mouse(pr.left + 20, pr.top + pr.h / 2); // trusted click into the password field
+  const kx = pr.right - 17, ky = pr.top + pr.h / 2;
+  let hit = null;
+  for (let i = 0; i < 30 && hit !== 'VAULTCONNECT-UI'; i++) {
+    await new Promise((res) => setTimeout(res, 100));
+    hit = await evalIn(pg, `document.elementFromPoint(${kx}, ${ky})?.tagName`);
+  }
+  console.log('  (key appeared after focus within', hit === 'VAULTCONNECT-UI' ? 'the wait' : 'NO', ')', await evalIn(pg, `document.activeElement?.id`));
+  check('on-page: key shown inside the field (strict CSP page)', hit === 'VAULTCONNECT-UI', hit);
+  await mouse(kx, ky);
+  await new Promise((res) => setTimeout(res, 700));
+  const menuHit = await evalIn(pg, `document.elementFromPoint(${pr.left + 60}, ${pr.bottom + 6 + 6 + 16})?.tagName`);
+  check('on-page: list opens below the field', menuHit === 'VAULTCONNECT-UI', menuHit);
+  if (process.env.VAULTCONNECT_SCREENSHOT) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 300, deviceScaleFactor: 2, mobile: false }, pg.sessionId);
+    await new Promise((res) => setTimeout(res, 300));
+    await writeFile(join(process.env.VAULTCONNECT_SCREENSHOT, 'onpage-menu.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' }, pg.sessionId)).data, 'base64'));
+    await cdp('Emulation.clearDeviceMetricsOverride', {}, pg.sessionId);
+    await new Promise((res) => setTimeout(res, 300));
+  }
+  await mouse(pr.left + 60, pr.bottom + 6 + 6 + 16);
+  await new Promise((res) => setTimeout(res, 900));
+  const filled = await evalIn(pg, `[document.getElementById('u').value, document.getElementById('p').value]`);
+  check('on-page: picking the login fills username and password', filled[0] === 'key-user' && filled[1] === 'key-pw', JSON.stringify(filled[0]));
+  const focusStill = await evalIn(pg, `document.activeElement?.id`);
+  check('on-page: focus stays in the page field', focusStill === 'p' || focusStill === 'u', focusStill);
+
+  // ---------- Clickjacking and hidden-field protection ----------
+  async function tryKeyFill(path, waitAfterOpen) {
+    const t = await open(loginUrl.replace('/login', path));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    const mark = browser.events.length; // console messages of this page are collected from here on
+    await cdp('Runtime.enable', {}, t.sessionId);
+    await new Promise((res) => setTimeout(res, 500));
+    const click = async (x, y) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, t.sessionId); };
+    const r = await evalIn(t, `(() => { const r = document.getElementById('p').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
+    await click(r.left + 20, r.top + r.h / 2);
+    await new Promise((res) => setTimeout(res, 600));
+    await click(r.right - 17, r.top + r.h / 2); // key
+    await new Promise((res) => setTimeout(res, waitAfterOpen));
+    await click(r.left + 60, r.bottom + 6 + 6 + 16); // first entry
+    await new Promise((res) => setTimeout(res, 700));
+    const v = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value]`);
+    const reasons = browser.events.slice(mark)
+      .filter((m) => m.sessionId === t.sessionId && m.method === 'Runtime.consoleAPICalled')
+      .map((m) => m.params.args.map((a) => a.value).join(' '));
+    if (reasons.length) console.log(`  ${path}: ${reasons.filter((x) => x.includes('VaultConnect')).join(' | ')}`);
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+    return v;
+  }
+  let v = await tryKeyFill('/jack-opacity', 700);
+  check('clickjacking: nearly transparent page gets nothing', v[0] === '' && v[1] === '', JSON.stringify(v));
+  v = await tryKeyFill('/jack-overlay', 700);
+  check('clickjacking: decoy layer over the list gets nothing', v[0] === '' && v[1] === '', JSON.stringify(v));
+  v = await tryKeyFill('/csp', 120);
+  check('clickjacking: click right after the list appears is ignored', v[0] === '' && v[1] === '', JSON.stringify(v));
+  v = await tryKeyFill('/csp', 700);
+  check('normal key fill still works', v[0] === 'key-user' && v[1] === 'key-pw', JSON.stringify(v[0]));
+
+  // Keyboard: real keys work; keys faked by the page do nothing.
+  async function keyboardFill(path, keys) {
+    const t = await open(loginUrl.replace('/login', path));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    const r = await evalIn(t, `(() => { const r = document.getElementById('p').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: r.left + 20, y: r.top + r.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 600));
+    const vk = { ArrowDown: 40, Enter: 13 };
+    for (const [key, alt, waitBefore] of keys) {
+      await new Promise((res) => setTimeout(res, waitBefore));
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0, ...(key === 'Enter' ? { text: '\r' } : {}) }, t.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0 }, t.sessionId);
+    }
+    await new Promise((res) => setTimeout(res, 700));
+    const v = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value]`);
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+    return v;
+  }
+  v = await keyboardFill('/csp', [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]);
+  check('keyboard: Alt+Down, Down, Enter fills', v[0] === 'key-user' && v[1] === 'key-pw', JSON.stringify(v[0]));
+  v = await keyboardFill('/jack-keys', [['Enter', false, 1500]]);
+  check('keyboard: list opened and entry chosen by the page, user presses Enter: nothing filled', v[0] === '' && v[1] === '', JSON.stringify(v));
+  v = await keyboardFill('/jack-transform', [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]);
+  check('keyboard: list moved out of view by the page: nothing filled', v[0] === '' && v[1] === '', JSON.stringify(v));
+
+  // On-page key on an item that asks for the master password again: nothing is filled in the page; VaultConnect's
+  // popup opens, asks, and then fills the page the key was used on.
+  {
+    const o = await otherDevice();
+    const rq = await encryptNewLogin({ name: 'A re-prompt', username: 'rp-user', password: 'rp-pw', uris: [{ uri: '127.0.0.1' }], favorite: true }, o.userKey, { userId: o.userId });
+    const rp = await o.api.createCipher({ ...rq, reprompt: 1 });
+    await msg(opts, 'sync');
+    const before = new Set((await cdp('Target.getTargets')).targetInfos.map((x) => x.targetId));
+    const t = await open(loginUrl.replace('/login', '/csp'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    const click = async (x, y) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, t.sessionId); };
+    const rc = await evalIn(t, `(() => { const r = document.getElementById('p').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
+    await click(rc.left + 20, rc.top + rc.h / 2);
+    await new Promise((res) => setTimeout(res, 600));
+    await click(rc.right - 17, rc.top + rc.h / 2);
+    await new Promise((res) => setTimeout(res, 700));
+    await click(rc.left + 60, rc.bottom + 6 + 6 + 16); // first entry: the re-prompt item (favourite, sorted first)
+    await new Promise((res) => setTimeout(res, 1200));
+    let v2 = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value]`);
+    check('on-page key, re-prompt item: nothing filled without confirmation', v2[0] === '' && v2[1] === '', JSON.stringify(v2));
+    let pop = null;
+    for (let i = 0; i < 20 && !pop; i++) {
+      pop = (await cdp('Target.getTargets')).targetInfos.find((x) => !before.has(x.targetId) && x.url.includes('/src/popup/popup.html'));
+      if (!pop) await new Promise((res) => setTimeout(res, 250));
+    }
+    check('on-page key, re-prompt item: VaultConnect opens and asks', !!pop, pop?.url.replace(/^chrome-extension:\/\/[^/]+/, ''));
+    if (pop) {
+      const ps = await attach(pop.targetId);
+      const asked = await waitFor(ps, `document.querySelector('dialog.reprompt')?.open === true`, 8000);
+      check('on-page key, re-prompt item: confirmation dialog shown', !!asked);
+      await evalIn(ps, `(document.querySelector('dialog.reprompt input').value = ${JSON.stringify(password)}, document.querySelector('dialog.reprompt form').requestSubmit(), true)`).catch(() => {});
+      await new Promise((res) => setTimeout(res, 1500));
+      v2 = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value]`);
+      check('on-page key, re-prompt item: confirmed, then the page is filled', v2[0] === 'rp-user' && v2[1] === 'rp-pw', JSON.stringify(v2));
+      await cdp('Target.closeTarget', { targetId: pop.targetId }).catch(() => {});
+    }
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+    await o.api.deleteCipherPermanently(rp.id).catch(() => {});
+    await msg(opts, 'sync');
+  }
+
+  {
+    const t = await open(loginUrl.replace('/login', '/hidden-field'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 400));
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const hv = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('p2').value]`);
+    check('hidden/off-screen password fields are never filled', hv[1] === '' && hv[2] === '', JSON.stringify({ r: r.data ?? r.error, filled: hv.map((x) => !!x) }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Save prompt: submit a new login
+  const tabIdOf = async () => evalIn(opts, `chrome.tabs.query({}).then(ts => ts.find(t => t.url?.startsWith(${JSON.stringify(cspUrl)}))?.id)`);
+  await evalIn(pg, `document.getElementById('u').value = 'brand-new-user'; document.getElementById('p').value = 'brand-new-pw';`);
+  let br = await rectOf('go');
+  await mouse(br.left + 20, br.top + br.h / 2);
+  await new Promise((res) => setTimeout(res, 1200));
+  let tabId = await tabIdOf();
+  const badge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`);
+  check('save prompt: toolbar shows +', badge === '+', JSON.stringify(badge));
+  await cdp('Target.activateTarget', { targetId: pg.targetId });
+  r = await msg(opts, 'pending');
+  check('save prompt: popup offers to save the new login', r.data?.kind === 'add' && r.data.username === 'brand-new-user' && r.data.host === '127.0.0.1', JSON.stringify(r.data ?? r.error));
+  const addToken = r.data?.token;
+  r = await msg(opts, 'pendingDraft', { token: addToken });
+  check('save prompt: draft carries the password', r.data?.password === 'brand-new-pw');
+  if (process.env.VAULTCONNECT_SCREENSHOT) {
+    // Popup opened as a tab would see itself as the active tab; render the banner state directly.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 400, height: 560, deviceScaleFactor: 2, mobile: false }, popup.sessionId);
+    await evalIn(popup, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 900));
+    await evalIn(popup, `(() => { document.getElementById('pending').hidden = false;
+      document.getElementById('pending-title').textContent = 'Save login for 127.0.0.1?';
+      document.getElementById('pending-sub').textContent = 'as brand-new-user';
+      document.getElementById('pending-yes').textContent = 'Save'; })()`);
+    await writeFile(join(process.env.VAULTCONNECT_SCREENSHOT, 'popup-pending.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' }, popup.sessionId)).data, 'base64'));
+  }
+  await msg(opts, 'pendingDismiss', { token: addToken });
+  check('save prompt: dismiss clears the +', (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '');
+
+  // Save prompt: changed password for an existing login -> update
+  await new Promise((res) => setTimeout(res, 500));
+  await evalIn(pg, `document.getElementById('u').value = 'key-user'; document.getElementById('p').value = 'key-pw-2';`);
+  br = await rectOf('go');
+  await mouse(br.left + 20, br.top + br.h / 2);
+  await new Promise((res) => setTimeout(res, 1200));
+  await cdp('Target.activateTarget', { targetId: pg.targetId });
+  r = await msg(opts, 'pending');
+  check('save prompt: changed password offered as update', r.data?.kind === 'update' && r.data.id === keyItemId, JSON.stringify(r.data ?? r.error));
+  const shown = r.data?.token;
+  // The page swaps the pending entry after the popup showed it: the shown token no longer applies.
+  await evalIn(pg, `(document.getElementById('u').value = 'key-user', document.getElementById('p').value = 'swapped-by-page', document.getElementById('u').form.requestSubmit(document.getElementById('go')), true)`).catch(() => {});
+  await new Promise((res) => setTimeout(res, 1200));
+  r = await msg(opts, 'pendingUpdate', { token: shown });
+  const kept = (await msg(opts, 'secret', { id: keyItemId, field: 'password' })).data?.value;
+  check('save prompt: entry swapped by the page after it was shown is not applied', !r.ok && /changed in the meantime/.test(r.error ?? '') && kept === 'key-pw', `${r.error ?? 'applied'} / ${kept}`);
+  r = await msg(opts, 'pendingUpdate', { token: 'made-up' });
+  check('save prompt: an unknown token is refused', !r.ok);
+  const again = await msg(opts, 'pending');
+  const upd = await msg(opts, 'pendingUpdate', { token: again.data?.token }); // the user looks again and confirms what is shown now
+  r = await msg(opts, 'secret', { id: keyItemId, field: 'password' });
+  check('save prompt: update applied (the entry shown)', r.data?.value === 'swapped-by-page', JSON.stringify({ pending: again.data ?? again.error, update: upd.error ?? upd.data, now: r.data?.value }).slice(0, 300));
+  r = await msg(opts, 'setSettings', { settings: { keyInFields: false, savePrompt: false } });
+  check('on-page features off again (script unregistered)', r.ok && r.data.onPageActive === false);
+
+  // Update while running: pages load new code from disk, the worker keeps the old one.
+  const versionFile = join(ext, 'src/core/version.js');
+  const versionSrc = await readFile(versionFile, 'utf8');
+  await writeFile(versionFile, versionSrc.replace(/API_LEVEL = \d+/, 'API_LEVEL = 999'));
+  const stalePopup = await open(`chrome-extension://${extId}/src/popup/popup.html`);
+  await new Promise((res) => setTimeout(res, 800));
+  const staleView = await evalIn(stalePopup, `({ update: !document.getElementById('v-update').hidden, list: !document.getElementById('v-list').hidden })`);
+  check('outdated worker detected: popup asks to reload instead of failing', staleView.update && !staleView.list, JSON.stringify(staleView));
+  const staleOpts = await open(`chrome-extension://${extId}/src/options/options.html`);
+  await new Promise((res) => setTimeout(res, 800));
+  const staleSettings = await evalIn(staleOpts, `({ update: !document.getElementById('update').hidden, body: !document.getElementById('settings-body').hidden })`);
+  check('outdated worker detected: settings show only the reload button', staleSettings.update && !staleSettings.body, JSON.stringify(staleSettings));
+  await writeFile(versionFile, versionSrc);
+
+  // ---------- Live-sync indicator: one status from the background, same in popup and settings ----------
+  const conn = (s) => evalIn(s, `document.getElementById('conn')?.dataset.status + ' | ' + document.getElementById('conn')?.title`);
+  const waitConn = async (s, want, ms = 15000) => {
+    let v = '';
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((res) => setTimeout(res, 250))) { v = await conn(s).catch(() => ''); if (v.startsWith(want)) break; }
+    return v;
+  };
+  await evalIn(opts, 'location.reload()').catch(() => {});
+  await new Promise((res) => setTimeout(res, 1000));
+  const livePopup = await open(`chrome-extension://${extId}/src/popup/popup.html`);
+  const cs = await waitConn(opts, 'connected'), cp = await waitConn(livePopup, 'connected');
+  check('indicator: settings and popup both "connected"', cs === cp && cs.startsWith('connected | Live sync connected'), `${cs} / ${cp}`);
+  check('indicator: dot only, text as tooltip', (await evalIn(opts, `document.getElementById('conn').textContent === '' && !!document.querySelector('#conn .conn-dot')`)));
+  const statsText = await evalIn(opts, `[...document.querySelectorAll('#stats > div')].map((d) => d.textContent.trim()).join(' / ')`);
+  const nLogins = (await msg(opts, 'list')).data.items.length;
+  check('stats card: logins and last sync shown', statsText.includes(`Logins${nLogins}`) && !/Last sync–/.test(statsText), statsText);
+  // A captured login waiting for the "+" save prompt (as the on-page script would leave it)
+  await evalIn(opts, `chrome.storage.session.set({ pending: { 987654: { kind: 'add', host: 'example.test', origin: 'https://example.test', url: 'https://example.test/', username: 'u', password: 'captured-pw', at: Date.now() } } })`);
+  const hadPending = await evalIn(opts, `chrome.storage.session.get('pending').then((s) => Object.keys(s.pending ?? {}).length)`);
+  await msg(opts, 'lock');
+  const ls = await waitConn(opts, 'locked', 5000), lp = await waitConn(livePopup, 'locked', 5000);
+  check('indicator: lock pushed to both pages without reload', ls === lp && ls.startsWith('locked'), `${ls} / ${lp}`);
+  check('lock drops captured logins for the save prompt', !(await evalIn(opts, `chrome.storage.session.get('pending').then((s) => !!s.pending)`)), `${hadPending} captured before the lock`);
+  // Locked: settings offer Unlock (opens the popup), Sync is greyed out, status line says locked.
+  let lockedCard = null;
+  for (let i = 0; i < 20 && !lockedCard?.unlockActive; i++) {
+    await new Promise((res) => setTimeout(res, 250));
+    lockedCard = await evalIn(opts, `({ state: document.getElementById('account-state').textContent, unlockActive: !document.getElementById('login-btn').inert,
+      unlockPrimary: document.getElementById('login-btn').textContent === 'Unlock', syncInert: document.getElementById('sync-btn').inert })`);
+  }
+  check('locked: main button reads Unlock, Sync greyed, status "locked"', lockedCard.unlockActive && lockedCard.unlockPrimary && lockedCard.syncInert && /locked$/.test(lockedCard.state), JSON.stringify(lockedCard));
+  const before = (await cdp('Target.getTargets')).targetInfos.filter((x) => x.url.includes('/src/popup/popup.html')).length;
+  await evalIn(opts, `(document.getElementById('login-btn').click(), true)`);
+  let opened = false;
+  for (let i = 0; i < 20 && !opened; i++) {
+    await new Promise((res) => setTimeout(res, 250));
+    opened = (await cdp('Target.getTargets')).targetInfos.filter((x) => x.url.includes('/src/popup/popup.html')).length > before;
+  }
+  check('locked: Unlock in settings opens the popup', opened);
+  await msg(opts, 'unlock', { password });
+  const us = await waitConn(opts, 'connected'), up = await waitConn(livePopup, 'connected');
+  check('indicator: back to "connected" after unlock in both', us.startsWith('connected') && up.startsWith('connected'), `${us} / ${up}`);
+  await msg(opts, 'setSettings', { settings: { liveSync: false } });
+  const os = await waitConn(opts, 'off', 5000);
+  check('indicator: live sync switched off', os.startsWith('off | Live sync off'), os);
+  await msg(opts, 'setSettings', { settings: { liveSync: true } });
+  check('indicator: switched on again → connected', (await waitConn(opts, 'connected')).startsWith('connected'));
+
+  // ---------- Auto-lock deadline: enforced at the next use, without the alarm ----------
+  const alarmPeriod = await evalIn(opts, `chrome.alarms.get('autolock').then((a) => a?.periodInMinutes ?? null)`);
+  check('auto-lock: alarm exists (every minute)', alarmPeriod === 1, String(alarmPeriod));
+  await msg(opts, 'setSettings', { settings: { lockMinutes: 1 } });
+  await evalIn(opts, `chrome.storage.session.set({ lastActivity: Date.now() - 2 * 60_000 })`); // idle for 2 minutes
+  r = await msg(opts, 'list');
+  check('auto-lock: first action after the deadline is refused', !r.ok && /Locked/.test(r.error ?? ''), JSON.stringify(r.error ?? 'answered'));
+  r = await msg(opts, 'status');
+  check('auto-lock: vault is locked and the key is gone', r.ok && r.data.unlocked === false
+    && !(await evalIn(opts, `chrome.storage.session.get('userKey').then((s) => !!s.userKey)`)), JSON.stringify(r.data?.unlocked));
+  await msg(opts, 'setSettings', { settings: { lockMinutes: 15 } });
+  r = await msg(opts, 'unlock', { password });
+  check('auto-lock: unlock works again', r.ok);
+
+  // Server tokens as stored (encrypted with the user key), for the debug-log check below
+  const decryptTokens = () => evalIn(opts, `(async () => {
+    const c = await import(chrome.runtime.getURL('src/core/crypto.js'));
+    const { tokens } = await chrome.storage.local.get('tokens');
+    const { userKey } = await chrome.storage.session.get('userKey');
+    return tokens && userKey ? JSON.parse(await c.decryptString(tokens, c.SymmetricKey.fromB64(userKey))) : null;
+  })()`);
+
+  // ---------- Debug log: useful content, no secrets ----------
+  const accessToken = (await decryptTokens())?.accessToken ?? '';
+  r = await msg(opts, 'debugLog');
+  const logText = JSON.stringify(r.data?.entries ?? []);
+  const expected = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token', 'GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
+  const missing = expected.filter((x) => !logText.includes(x));
+  check('debug log records requests, sync, live sync, messages, lock and on-page events', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : `${r.data.entries.length} entries`);
+  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', Hello: '"Hello' };
+  const leaked = Object.entries(secrets).filter(([, v]) => v && logText.includes(v)).map(([k]) => k);
+  check('debug log contains no passwords, usernames, item names, email or tokens', leaked.length === 0, leaked.length ? `LEAKED: ${leaked.join(', ')}` : 'clean');
+  if (process.env.VAULTCONNECT_SCREENSHOT) {
+    await evalIn(opts, 'location.reload()').catch(() => {});
+    await new Promise((res) => setTimeout(res, 1200));
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 640, height: 900, deviceScaleFactor: 2, mobile: false }, opts.sessionId);
+    await evalIn(opts, `document.getElementById('debug-view').scrollIntoView({ block: 'center' })`);
+    await new Promise((res) => setTimeout(res, 300));
+    await writeFile(join(process.env.VAULTCONNECT_SCREENSHOT, 'settings-debug.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' }, opts.sessionId)).data, 'base64'));
+  }
+  r = await msg(opts, 'setSettings', { settings: { debugLog: false } });
+  r = await msg(opts, 'debugLog');
+  check('turning the debug log off clears it', r.data.enabled === false && r.data.entries.length === 0);
+
+  r = await msg(opts, 'logout');
+  const after = await evalIn(opts, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(([l,s]) => Object.keys(l).concat(Object.keys(s)).join(','))`);
+  check('logout clears account, vault, tokens, security keys, key and captured logins', !/account|vault|userKey|tokens|keyUnlock|pending/.test(after), after);
+  check('icon: grey again after logout', (await iconTitle()) === 'VaultConnect – not logged in', await iconTitle());
+} catch (e) {
+  check('unexpected error', false, e.stack);
+} finally {
+  if (created.length) {
+    // Clean up: delete test items permanently (direct API call from Node).
+    try {
+      const other = await otherDevice();
+      for (const id of created) await other.api.deleteCipherPermanently(id).catch(() => {});
+      console.log(`cleanup: ${created.length} test item(s) deleted`);
+    } catch (e) { console.log('cleanup failed:', e.message); }
+  }
+  srv.close();
+  await browser.close();
+  await cleanup();
+}
+finish('words');

@@ -1,0 +1,86 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extName__",
+  "short_name": "VaultConnect",
+  "description": "__MSG_extDesc__",
+  "version": "0.1.0",
+  "homepage_url": "https://github.com/mrwiora/vaultconnect",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzBPiaDdSdhw1J0jf7NDybr2RwGQEmReFlu9sBpUPQSqrs4+DvJe42N6yXEcWsiP3PNAJMDTNOwg88s8hQCuo2yGWVS+fFoFDdHx593weeg9VN5xl4Z4praQWf8sRs9GRC5hkX6vlnr7CdYIMWAO0jZJ16UZU9bI7/5R3MdS+mc9thGemodleRaFkbd0yBn01oD1yHLZMLHjexgac1HGAFOX7wUFP7NW2yX2pkaR/mETAJDRec64tDAB00A+ZUTHHWaXsmXKe5BWA+j8w/FA3Yfjit2mAouqczoXf53xdbCHIXdmBApgpK4uMNqg/ZYV3f9+qHjB7DyUQTGwhIyeXRwIDAQAB",
+  "default_locale": "en",
+  "minimum_chrome_version": "121",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "VaultConnect",
+    "default_icon": {
+      "16": "icons/state/off-16.png",
+      "32": "icons/state/off-32.png"
+    },
+    "default_area": "navbar"
+  },
+  "background": {
+    "service_worker": "src/bg/main.js",
+    "scripts": [
+      "src/bg/main.js"
+    ],
+    "type": "module"
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms",
+    "offscreen",
+    "clipboardWrite"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+U"
+      },
+      "description": "__MSG_cmdOpen__"
+    },
+    "fill-login": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "__MSG_cmdFill__"
+    },
+    "lock-vault": {
+      "description": "__MSG_cmdLock__"
+    },
+    "add-login": {
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      },
+      "description": "__MSG_cmdAdd__"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{3f6d1a52-7c4e-4f0b-9a8e-5b2d6c1e9f47}",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

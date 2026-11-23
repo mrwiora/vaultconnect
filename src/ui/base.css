@@ -1,0 +1,65 @@
+/* VaultConnect tokens: one calm surface like Chromium's own menus, Bitwarden blue as the only accent.
+   Shared by popup and settings. */
+:root {
+  --bg: #ffffff; --surface: #ffffff; --fg: #1f1f1f; --muted: #5f6368; --line: #e3e5e8;
+  --field: #f1f3f4; --field-hover: #e9ebee; --hover: #f1f3f4; --sel: #e8eaed;
+  --accent: #175ddc; --accent-hover: #1252c0; --accent-ink: #ffffff; --accent-soft: #e8effc;
+  --danger: #b3261e; --ok: #1e7b45;
+  --r-s: 8px; --r-m: 12px; --r-pill: 999px;
+  color-scheme: light dark;
+  font: 13.5px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #292a2d; --surface: #292a2d; --fg: #e8eaed; --muted: #9aa0a6; --line: #3c4043;
+    --field: #35363a; --field-hover: #3c3d41; --hover: #35363a; --sel: #3c3d41;
+    --accent: #6a99f0; --accent-hover: #86acf3; --accent-ink: #0b1a36; --accent-soft: #1f2b40;
+    --danger: #f2827a; --ok: #5ccb8a;
+  }
+}
+* { box-sizing: border-box; }
+/* font: inherit undoes Chromium's default extension-page style (body { font-size: 75% }). */
+body { margin: 0; background: var(--bg); color: var(--fg); font: inherit; }
+input, select, button, textarea { font: inherit; color: inherit; }
+input[type=text], input[type=email], input[type=url], input[type=password], input[type=search], select, textarea {
+  width: 100%; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--r-s); background: var(--field);
+  transition: background-color .12s, border-color .12s;
+}
+input:hover, select:hover, textarea:hover { background: var(--field-hover); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+input:disabled, select:disabled, textarea:disabled { opacity: .65; }
+::placeholder { color: var(--muted); opacity: .85; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+button { cursor: pointer; border: 0; background: var(--field); border-radius: var(--r-pill); padding: 7px 16px; font-weight: 500;
+  transition: background-color .12s; }
+button:hover { background: var(--field-hover); }
+button.primary { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.primary:hover { background: var(--accent-hover); }
+button.danger { background: none; color: var(--danger); }
+button.danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+button.link { background: none; color: var(--accent); padding: 4px 6px; font-weight: 600; border-radius: var(--r-s); }
+button.link:hover { background: var(--accent-soft); }
+button:disabled { opacity: .55; cursor: default; }
+label { display: block; margin: 12px 0 5px; color: var(--muted); font-size: 12px; font-weight: 500; }
+label.check { display: flex; gap: 8px; align-items: center; color: var(--fg); font-size: 13.5px; font-weight: 400; }
+input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.error { color: var(--danger); }
+.ok { color: var(--ok); }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.mono { font-family: ui-monospace, "DejaVu Sans Mono", "Cascadia Mono", monospace; font-size: 13px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* Live-sync indicator (ui/connection.js), same in popup and settings */
+.conn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; cursor: help; }
+.conn-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); opacity: .55; }
+.conn.on .conn-dot { background: var(--ok); opacity: 1; }
+
+/* Confirmation for items that ask for the master password again (ui/reprompt.js) */
+dialog.reprompt { border: 1px solid var(--line); border-radius: var(--r-m); padding: 16px; width: min(340px, calc(100vw - 32px));
+  background: var(--surface); color: var(--fg); }
+dialog.reprompt::backdrop { background: rgb(0 0 0 / .35); }
+dialog.reprompt .reprompt-title { margin: 0 0 4px; font-weight: 600; }
+dialog.reprompt .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 0; }

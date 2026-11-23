@@ -1,0 +1,99 @@
+/* Fixed frame: the popup never changes size; content scrolls inside it.
+   One continuous surface (like Chromium's menus): no colour bands, no divider lines. */
+html, body { width: 400px; height: 560px; overflow: hidden; }
+/* Window mode (login, security key): fill the window, content centred in a comfortable column. */
+html.in-window, html.in-window body { width: 100%; height: 100vh; }
+html.in-window .view { width: 100%; max-width: 520px; margin: 0 auto; }
+html.in-window .login-body { padding-top: 24px; }
+html.in-window #webauthn-frame { height: 64px; }
+body { display: flex; flex-direction: column; }
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.body { flex: 1; min-height: 0; overflow-y: auto; margin: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.grow { flex: 1; }
+
+/* Top bar */
+.bar { height: 56px; flex: none; display: flex; align-items: center; gap: 2px; padding: 10px 8px 6px 14px; }
+.mark { width: 24px; height: 24px; flex: none; margin-right: 8px; display: grid; place-items: center; border-radius: 7px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 14px; }
+.bar .title { margin: 0; font-size: 15px; font-weight: 600; }
+.bar input[type=search] { flex: 1; min-width: 0; height: 36px; margin-right: 4px; padding-left: 14px; border-radius: var(--r-pill); }
+
+button.icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0;
+  border-radius: 50%; background: none; color: var(--muted); }
+button.icon:hover { color: var(--fg); background: var(--hover); }
+
+/* Locked / setup / update */
+.center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px 44px 64px; text-align: center; }
+.center p { margin: 0; }
+.vault { width: 72px; height: 72px; display: grid; place-items: center; border-radius: 50%; color: var(--accent); background: var(--accent-soft); }
+.who { color: var(--muted); font-size: 13px; word-break: break-all; }
+.center input { text-align: center; border-radius: var(--r-pill); height: 40px; }
+.wide { width: 100%; height: 40px; }
+
+/* Filter + list */
+.filterbar { height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 8px; }
+.filterbar select { width: auto; max-width: 290px; text-overflow: ellipsis; padding: 5px 10px; background: none; border-radius: var(--r-pill); font-weight: 600; }
+.filterbar select:hover { background: var(--hover); }
+.count { margin-left: auto; color: var(--muted); font-size: 12px; }
+#items { list-style: none; padding: 0 8px 8px; }
+#items li { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 6px 8px 6px 12px; border-radius: var(--r-m); cursor: pointer; }
+#items li:hover { background: var(--hover); }
+#items li.sel { background: var(--sel); }
+#items li.section { min-height: 0; padding: 12px 12px 4px; cursor: default; background: none; font-size: 12px; font-weight: 600; color: var(--muted); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.name, .host { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name { font-weight: 500; }
+.name svg { color: var(--accent); vertical-align: -1px; }
+.host { font-size: 12px; color: var(--muted); }
+/* Secondary actions appear on the row you point at or select, so the list stays calm. */
+.acts { display: flex; opacity: 0; transition: opacity .12s; }
+#items li:hover .acts, #items li.sel .acts, .acts:focus-within { opacity: 1; }
+#items li button.icon:hover { background: var(--surface); }
+.a-fill { flex: none; margin-left: 4px; padding: 5px 14px; font-size: 12.5px; font-weight: 600; background: var(--surface); }
+#items li:not(:hover):not(.sel) .a-fill { background: var(--field); }
+/* Blue "Fill" = this login belongs to the current site. */
+#items li.match .a-fill { background: var(--accent); color: var(--accent-ink); }
+#items li.match .a-fill:hover { background: var(--accent-hover); }
+.empty { padding: 48px 32px; text-align: center; color: var(--muted); }
+
+.confirm { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 8px 6px; padding: 10px 12px;
+  border-radius: var(--r-m); background: var(--accent-soft); font-size: 13px; }
+.confirm span#confirm-text { flex-basis: 100%; }
+
+/* Item form */
+.form { padding: 0 18px 16px; }
+.form .note { margin: 4px 0 0; padding: 8px 12px; border-radius: var(--r-s); background: var(--accent-soft); font-size: 13px; }
+.inrow { display: flex; gap: 2px; align-items: center; }
+.inrow input { flex: 1; min-width: 0; }
+.inrow.uri + .inrow.uri { margin-top: 6px; }
+textarea { resize: vertical; }
+#f-add-uri { margin-top: 4px; }
+/* Where the item is (owner · folder · collections); changed in the settings' Organize tab */
+.where { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 8px 6px 8px 12px; border-radius: var(--r-m); background: var(--field); color: var(--muted); }
+.where .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.where [data-icon] { display: inline-flex; flex: none; }
+.form .fav { margin-top: 12px; }
+#f-err:empty { display: none; }
+.actions { flex: none; display: flex; gap: 8px; align-items: center; padding: 10px 18px 12px; }
+
+footer { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 12px; }
+footer #status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Soft edge where the form scrolls under the action bar (instead of a divider line). */
+.body.form { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); padding-bottom: 24px; }
+
+/* Save prompt: a soft blue card at the top of the list. */
+.pending { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 6px; padding: 10px 12px; border-radius: var(--r-m); background: var(--accent-soft); }
+.ptext { display: flex; flex-direction: column; min-width: 0; }
+.ptext strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptext span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptext span:empty { display: none; }
+.pbtns { display: flex; gap: 6px; justify-content: flex-end; }
+.pbtns button { padding: 5px 14px; font-size: 12.5px; }
+.pending #pending-no { background: none; }
+#unlock-key { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
+#webauthn-frame { display: block; width: 100%; height: 52px; border: 0; border-radius: 12px; margin: 8px 0; color-scheme: light; }
+.login-body #tfa { width: 100%; text-align: left; }
+.login-body #tfa .check { margin: 10px 0; }
+.login-body #lg-btn { margin-top: 8px; }
+.login-body .full { width: 100%; }
+#unlock-key.primary { margin: 0 0 14px; }

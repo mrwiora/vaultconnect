@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>VaultConnect</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="keyadd.css">
+<script type="module" src="keyadd.js"></script>
+</head>
+<body>
+<header class="bar"><span class="mark" aria-hidden="true">V</span><span class="title" data-i18n="keyAddTitle"></span></header>
+<main>
+  <ol class="steps" aria-label="Steps">
+    <li id="st-register"><span class="n">1</span><span data-i18n="keyStepRegister"></span></li>
+    <li id="st-activate"><span class="n">2</span><span data-i18n="keyStepActivate"></span></li>
+    <li id="st-done"><span class="n">✓</span><span data-i18n="keyStepDone"></span></li>
+  </ol>
+
+  <section id="p-locked" class="pane" hidden>
+    <p data-i18n="keyAddLocked"></p>
+  </section>
+
+  <form id="p-register" class="pane" hidden>
+    <p class="lead" data-i18n="keyRegisterLead"></p>
+    <label for="key-name" data-i18n="keyName"></label>
+    <input id="key-name" type="text" maxlength="64" data-i18n-placeholder="keyNamePlaceholder">
+    <p class="muted small" data-i18n="keyRegisterHint"></p>
+    <button class="primary" id="register-btn" data-i18n="keyRegisterBtn"></button>
+  </form>
+
+  <section id="p-activate" class="pane" hidden>
+    <p class="lead" data-i18n="keyActivateLead"></p>
+    <p class="muted small" data-i18n="keyActivateHint"></p>
+    <button type="button" class="primary" id="activate-btn" data-i18n="keyActivate"></button>
+  </section>
+
+  <section id="p-done" class="pane" hidden>
+    <p class="lead ok" id="done-text"></p>
+    <p class="muted small" data-i18n="keyDoneHint"></p>
+    <button type="button" class="primary" id="close-btn" data-i18n="close"></button>
+  </section>
+
+  <p class="muted small" id="key-status" role="status"></p>
+  <p class="error" id="err" role="alert"></p>
+</main>
+</body>
+</html>

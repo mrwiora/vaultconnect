@@ -1,0 +1,172 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>VaultConnect</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="popup.css">
+<script type="module" src="popup.js"></script>
+</head>
+<body>
+<!-- Fixed 400×560 frame. Every view: navy bar on top, scrolling body, optional bottom bar. -->
+
+<section id="v-update" class="view" hidden>
+  <header class="bar"><span class="mark" aria-hidden="true">V</span><span class="title">VaultConnect</span></header>
+  <div class="body center">
+    <p data-i18n="updatedReload"></p>
+    <button id="reload-ext" class="primary" data-i18n="reloadExtension"></button>
+  </div>
+</section>
+
+<section id="v-setup" class="view" hidden>
+  <header class="bar"><span class="mark" aria-hidden="true">V</span><span class="title">VaultConnect</span></header>
+  <div class="body center">
+    <p data-i18n="notSetUp"></p>
+    <button id="open-settings" class="primary" data-i18n="openSettings"></button>
+  </div>
+</section>
+
+<form id="v-login" class="view" hidden>
+  <header class="bar">
+    <span class="mark" aria-hidden="true">V</span><span class="title" data-i18n="logIn"></span>
+    <span class="grow"></span>
+    <button type="button" class="icon" id="settings-3" data-icon="settings" data-i18n-title="settings"></button>
+  </header>
+  <div class="body center login-body">
+    <p class="who" id="lg-who"></p>
+    <div id="lg-password-wrap" class="full">
+      <label class="sr" for="lg-password" data-i18n="masterPassword"></label>
+      <input id="lg-password" type="password" autocomplete="current-password" data-i18n-placeholder="masterPassword">
+    </div>
+    <div id="tfa" hidden>
+      <div id="tfa-key" hidden>
+        <p class="muted small" data-i18n="securityKeyNeeded"></p>
+        <div id="webauthn-slot"></div>
+        <p class="error small" id="tfa-key-err" role="alert"></p>
+        <div id="tfa-window" hidden>
+          <p class="muted small" data-i18n="keyContinueWindowHint"></p>
+          <button type="button" class="primary wide" id="tfa-window-btn" data-i18n="keyContinueWindow"></button>
+        </div>
+      </div>
+      <div id="tfa-totp" hidden>
+        <p class="muted small" data-i18n="twoFactorNeeded"></p>
+        <label class="sr" for="totp" data-i18n="totpCode"></label>
+        <input id="totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" data-i18n-placeholder="totpCode">
+      </div>
+      <p id="tfa-switch" hidden><button type="button" class="link" id="tfa-other"></button></p>
+      <label class="check"><input id="remember" type="checkbox"> <span data-i18n="rememberDevice"></span></label>
+    </div>
+    <button class="primary wide" id="lg-btn" data-i18n="logIn"></button>
+    <p class="error" id="lg-err" role="alert"></p>
+    <p class="muted small"><button type="button" class="link" id="lg-change" data-i18n="changeServerEmail"></button></p>
+  </div>
+</form>
+
+<form id="v-locked" class="view" hidden>
+  <header class="bar">
+    <span class="mark" aria-hidden="true">V</span><span class="title">VaultConnect</span>
+    <span class="grow"></span>
+    <button type="button" class="icon" id="settings-2" data-icon="settings" data-i18n-title="settings"></button>
+  </header>
+  <div class="body center">
+    <div class="vault" aria-hidden="true" data-icon="lock" data-size="34"></div>
+    <p class="who" id="who"></p>
+    <label class="sr" for="unlock-pw" data-i18n="masterPassword"></label>
+    <input id="unlock-pw" type="password" autocomplete="current-password" required data-i18n-placeholder="masterPassword">
+    <button class="primary wide" id="unlock-btn" data-i18n="unlock"></button>
+    <button type="button" class="wide" id="unlock-key" hidden><span data-icon="key"></span> <span data-i18n="unlockWithKey"></span></button>
+    <p class="muted small" id="unlock-status" role="status"></p>
+    <p class="error" id="unlock-err" role="alert"></p>
+    <button type="button" class="link small" id="locked-logout" data-i18n="logOut"></button>
+  </div>
+</form>
+
+<section id="v-list" class="view" hidden>
+  <header class="bar">
+    <span class="mark" aria-hidden="true">V</span>
+    <input id="q" type="search" data-i18n-placeholder="search" autocomplete="off" spellcheck="false">
+    <button class="icon" id="add" data-icon="plus" data-i18n-title="addLogin"></button>
+    <button class="icon" id="sync" data-icon="sync" data-i18n-title="syncNow"></button>
+    <button class="icon" id="lock" data-icon="lock" data-i18n-title="lock"></button>
+    <button class="icon" id="settings" data-icon="settings" data-i18n-title="settings"></button>
+  </header>
+  <div class="filterbar">
+    <select id="filter" data-i18n-title="filter"></select>
+    <span id="count" class="count"></span>
+  </div>
+  <div id="pending" class="pending" hidden>
+    <div class="ptext"><strong id="pending-title"></strong><span id="pending-sub"></span></div>
+    <div class="pbtns">
+      <button id="pending-no" data-i18n="notNow"></button>
+      <button class="primary" id="pending-yes"></button>
+    </div>
+  </div>
+  <div id="confirm" class="confirm" hidden>
+    <span id="confirm-text"></span>
+    <span class="grow"></span>
+    <button id="confirm-no" data-i18n="cancel"></button>
+    <button class="primary" id="confirm-yes" data-i18n="yes"></button>
+  </div>
+  <ul id="items" class="body" role="listbox"></ul>
+</section>
+
+<form id="v-item" class="view" hidden>
+  <header class="bar">
+    <button type="button" class="icon" id="item-back" data-icon="back" data-i18n-title="cancel"></button>
+    <h1 id="item-title" class="title"></h1>
+  </header>
+  <div class="body form">
+    <p id="item-readonly" class="note" data-i18n="viewOnly" hidden></p>
+    <label for="f-name" data-i18n="name"></label>
+    <input id="f-name" type="text" required autocomplete="off">
+    <label for="f-user" data-i18n="username"></label>
+    <input id="f-user" type="text" autocomplete="off" spellcheck="false">
+    <label for="f-pw" data-i18n="password"></label>
+    <div class="inrow">
+      <input id="f-pw" class="mono" type="password" autocomplete="new-password" spellcheck="false">
+      <button type="button" class="icon" id="f-show" data-icon="eye" data-i18n-title="showPassword"></button>
+      <button type="button" class="icon" id="f-gen" data-icon="dice" data-i18n-title="generate"></button>
+    </div>
+    <label for="f-totp" data-i18n="totpKey"></label>
+    <input id="f-totp" class="mono" type="text" autocomplete="off" spellcheck="false" placeholder="otpauth://… / JBSWY3DP…">
+    <label data-i18n="websites"></label>
+    <div id="f-uris"></div>
+    <button type="button" class="link" id="f-add-uri" data-i18n="addWebsite"></button>
+    <label for="f-notes" data-i18n="notes"></label>
+    <textarea id="f-notes" rows="2"></textarea>
+    <p class="where"><span data-icon="folder"></span><span id="f-where" class="grow"></span>
+      <button type="button" class="link" id="f-organize" data-i18n="organizeLink"></button></p>
+    <label class="check fav"><input id="f-fav" type="checkbox"> <span data-i18n="favorite"></span></label>
+    <p id="f-extra" class="muted small" hidden></p>
+    <p class="error" id="f-err" role="alert"></p>
+  </div>
+  <div class="actions">
+    <button type="button" class="danger" id="f-delete" data-i18n="delete" hidden></button>
+    <span class="grow"></span>
+    <button type="button" id="f-cancel" data-i18n="cancel"></button>
+    <button class="primary" id="f-save" data-i18n="save"></button>
+  </div>
+</form>
+
+<footer id="footer" hidden><span id="status" role="status"></span><span id="conn"></span></footer>
+
+<template id="row">
+  <li role="option">
+    <div class="main"><span class="name"></span><span class="host"></span></div>
+    <div class="acts">
+      <button class="icon a-user" data-icon="user" data-i18n-title="copyUsername"></button>
+      <button class="icon a-pw" data-icon="key" data-i18n-title="copyPassword"></button>
+      <button class="icon a-totp" data-icon="clock" data-i18n-title="copyTotp"></button>
+      <button class="icon a-edit" data-icon="pencil" data-i18n-title="edit"></button>
+    </div>
+    <button class="a-fill" data-i18n="fill"></button>
+  </li>
+</template>
+<template id="uri-row">
+  <div class="inrow uri">
+    <input type="text" autocomplete="off" spellcheck="false" placeholder="https://example.com">
+    <button type="button" class="icon" data-icon="x" data-i18n-title="remove"></button>
+  </div>
+</template>
+</body>
+</html>

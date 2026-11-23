@@ -1,0 +1,8 @@
+.local/
+dist/
+node_modules/
+*.tar.gz
+*.zip
+*.xpi
+*.crx
+*.pem

@@ -1,0 +1,28 @@
+{
+  "name": "vaultconnect",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/mrwiora/vaultconnect",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrwiora/vaultconnect.git"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/",
+    "smoke": "node tests/smoke-server.mjs",
+    "e2e": "node tests/e2e-chromium.mjs",
+    "e2e:firefox": "node tests/e2e-firefox.mjs",
+    "build": "node tools/build.mjs",
+    "e2e:webauthn": "node tests/e2e-webauthn.mjs",
+    "e2e:webauthn:firefox": "node tests/e2e-webauthn-firefox.mjs",
+    "e2e:passkey": "node tests/e2e-passkey.mjs",
+    "e2e:passkey:firefox": "node tests/e2e-passkey-firefox.mjs",
+    "e2e:keyunlock": "node tests/e2e-keyunlock.mjs",
+    "e2e:keyunlock:firefox": "node tests/e2e-keyunlock-firefox.mjs",
+    "e2e:startup": "node tests/e2e-startup.mjs",
+    "e2e:all": "node tests/run-e2e.mjs",
+    "e2e:remote": "node tests/run-e2e.mjs --remote"
+  }
+}

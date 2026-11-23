@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>VaultConnect</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="passkey.css">
+<script type="module" src="passkey.js"></script>
+</head>
+<body>
+<header class="bar"><span class="mark" aria-hidden="true">V</span><span class="title" data-i18n="passkey"></span></header>
+<main>
+  <p class="headline"><span id="headline"></span><strong id="site"></strong></p>
+  <p id="who" class="muted"></p>
+
+  <form id="unlock" hidden>
+    <p class="muted" data-i18n="pkLocked"></p>
+    <label class="sr" for="pw" data-i18n="masterPassword"></label>
+    <input id="pw" type="password" autocomplete="current-password" required data-i18n-placeholder="masterPassword">
+    <p><button class="primary" data-i18n="unlock"></button></p>
+  </form>
+
+  <form id="choose" hidden>
+    <div id="list" role="radiogroup"></div>
+    <p id="note" class="muted" hidden></p>
+  </form>
+
+  <p id="err" class="error" role="alert"></p>
+</main>
+<footer>
+  <button type="button" id="fallback" class="link" data-i18n="pkUseBrowser"></button>
+  <span class="grow"></span>
+  <button type="button" id="cancel" data-i18n="cancel"></button>
+  <button type="submit" id="ok" class="primary" form="choose" hidden disabled></button>
+</footer>
+</body>
+</html>

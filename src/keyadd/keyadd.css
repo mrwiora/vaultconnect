@@ -1,0 +1,18 @@
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; }
+.bar { height: 56px; flex: none; display: flex; align-items: center; padding: 10px 16px 6px; }
+.mark { width: 24px; height: 24px; flex: none; margin-right: 10px; display: grid; place-items: center; border-radius: 7px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 14px; }
+.bar .title { font-size: 15px; font-weight: 600; }
+main { flex: 1; width: 100%; max-width: 520px; margin: 0 auto; padding: 24px 20px; }
+.steps { list-style: none; display: flex; gap: 8px; padding: 0; margin: 0 0 28px; }
+.steps li { flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-m);
+  background: var(--field); color: var(--muted); font-size: 13px; }
+.steps .n { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: var(--surface); font-size: 12px; font-weight: 600; }
+.steps li.active { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.steps li.active .n { background: var(--accent); color: var(--accent-ink); }
+.steps li.done .n { background: var(--ok); color: #fff; }
+.steps li.skipped { opacity: .5; text-decoration: line-through; }
+.lead { font-size: 15px; margin: 0 0 12px; }
+.pane button.primary { margin-top: 16px; min-width: 180px; }
