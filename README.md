@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  Chrome · Chromium · Firefox &nbsp;|&nbsp; 130 KB &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
+  Chrome · Chromium · Firefox &nbsp;|&nbsp; 160 KB package &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
   <a href="https://github.com/mrwiora/vaultconnect">github.com/mrwiora/vaultconnect</a>
 </p>
 
@@ -28,7 +28,7 @@ pages unless an on-page feature is explicitly enabled.
 | | |
 |---|---|
 | **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. |
-| **Fast startup** | The popup loads about 30 KB of script. No script is injected into websites unless an on-page feature is enabled. |
+| **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
 | **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. |
@@ -55,7 +55,7 @@ From source (no build step: this folder is the extension, for both browsers):
 - **Chrome / Chromium:** `chrome://extensions` → Developer mode → *Load unpacked* → this folder.
 - **Firefox:** `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on…* → `manifest.json` in this folder.
 
-**Packages for the stores** (Node ≥ 22, no npm packages), run in the project folder:
+**Packages for the stores** (Node ≥ 22.2, no npm packages), run in the project folder:
 
 ```
 node tools/build.mjs
@@ -124,14 +124,14 @@ Feedback from Bitwarden server deployments is welcome.
 The Bitwarden extension covers a much wider feature set and every Bitwarden-compatible server. VaultConnect covers
 logins and passkeys with considerably less code and keeps less data on disk and in web pages.
 
-Overview (Bitwarden 2026.10.2 from the Chrome Web Store compared with a VaultConnect development build):
+Overview (Bitwarden 2026.10.2 from the Chrome Web Store compared with VaultConnect 0.1.0):
 
 | | Bitwarden extension | VaultConnect |
 |---|---|---|
-| Installed size | 94.7 MB | 0.35 MB |
-| Script loaded to open the popup | 7.3 MB | 30 KB plus shared modules |
+| Installed size | 94.7 MB | 0.44 MB |
+| Script loaded to open the popup | 7.3 MB | 35 KB plus shared modules |
 | Script in every page you visit | yes, in every frame | none by default |
-| Decrypted data on disk | yes (encrypted cache) | no |
+| Vault cache on disk | decrypted vault, re-encrypted with a key held in memory only | none; only the server-encrypted vault |
 | Access to all websites | always | only if you turn on an on-page feature |
 
 Sizes were measured on the unpacked extensions; Bitwarden's behaviour was determined from its manifest and code.
@@ -162,7 +162,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 
 | | Bitwarden extension | VaultConnect |
 |---|---|---|
-| Decrypted vault data on disk | yes, as a cache encrypted with a key that is kept in memory only | no: only data as encrypted by the server |
+| Vault cache on disk | decrypted vault, re-encrypted with a key held in memory only | none; only the server-encrypted vault, decrypted in memory when needed |
 | "Never lock" | offered; then the vault key is stored on disk without extra protection | not offered; longest option is "until the browser restarts" |
 | Unlock without master password | PIN (can be kept on disk), biometrics through the desktop app | FIDO2 security key with its PIN (PRF); nothing short to guess |
 | Server tokens on disk | unencrypted | encrypted with the vault key |
@@ -175,18 +175,18 @@ No timings were measured, so the figures describe how much code is loaded, not r
 
 | | Bitwarden extension | VaultConnect |
 |---|---|---|
-| Installed (unpacked) | 94.7 MB (58.3 MB without source maps) | 0.35 MB |
-| JavaScript | 17.9 MB | 0.25 MB |
+| Installed (unpacked) | 94.7 MB (58.3 MB without source maps) | 0.44 MB |
+| JavaScript | 17.9 MB | 0.32 MB |
 | WebAssembly | 16.7 MB | embedded in hash-wasm's 30 KB |
-| Translations | 20.8 MB, 64 languages | 20 KB, English |
-| Package | – | 130 KB |
+| Translations | 20.8 MB, 64 languages | 26 KB, English |
+| Package | – | 160 KB |
 
 **Performance** (what has to load; not timed)
 
 | | Bitwarden extension | VaultConnect |
 |---|---|---|
-| Opening the popup | an Angular application, 7.3 MB of JavaScript | 30 KB of JavaScript plus shared modules |
-| Background start | 3.5 MB script plus the SDK's WebAssembly | 160 KB including Argon2 |
+| Opening the popup | an Angular application, 7.3 MB of JavaScript | 35 KB of JavaScript plus shared modules |
+| Background start | 3.5 MB script plus the SDK's WebAssembly | 200 KB including Argon2 |
 | Every page you visit | autofill script injected into each frame, scanning for fields | nothing, unless an on-page feature is on |
 | Finding logins | decrypts the vault into a cache | decrypts names and addresses at unlock; secrets when used |
 
@@ -296,6 +296,7 @@ vaultconnect/
 | `debug.js` | optional, redacted debug log | `storage.session` |
 | `auth.js` | login, two-step login, remember device, unlock, security keys, lock/logout | WebCrypto via core |
 | `status.js` | live sync, connection status pushed to pages, toolbar icon | `action`, `WebSocket` |
+| `reprompt.js` | master password re-prompt: checks the confirmation, one-time grant per item and action | via `auth.js` |
 | `clipboard.js`, `startup.js` | clipboard clearing; unlock prompt at browser start | `offscreen` (Chrome), `windows` |
 
 **③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
@@ -307,12 +308,16 @@ the browser unchanged. `page.js` (on-page key): closed Shadow DOM; clickjacking 
 background via `runtime.sendMessage` (`ui/msg.js`). `ui/windows.js` opens every VaultConnect window (page and size in one
 place) and is used by the background too. `ui/connection.js` shows the live-sync status, which the
 background decides and pushes to open pages (`connectionChanged`); popup and settings render the same indicator. `ui/hwkey.js` runs the WebAuthn ceremonies for
-"unlock with security key" (pages only: the background has no `navigator.credentials`).
+"unlock with security key" (pages only: the background has no `navigator.credentials`). `ui/reprompt.js` asks for
+the master password again for items that require it; `ui/form.js` handles master-password forms without submitting
+them (so the browser's password manager does not offer to save the master password).
 
 **Browser differences** are kept in a few places: `manifest.json` (Chrome's service worker and Firefox's event
 page side by side, Firefox's add-on id; `tools/build.mjs` leaves the other browser's keys out of each package),
-`bg/main.js` (clipboard clearing), `bg/auth.js` (security-key relying party) and `content/page.js`
-(IntersectionObserver v2 where available).
+`bg/clipboard.js` (offscreen document in Chrome, the background in Firefox), `bg/auth.js` (device type,
+security-key relying party), `ui/windows.js`, `popup/popup.js`, `bg/startup.js` and `passkey/passkey.js` (Firefox
+unlocks in a normal window, where its security-key and PIN prompt is shown), `options/options.js` (shortcut
+hint) and `content/page.js` (IntersectionObserver v2 where available).
 
 **Login** runs in a normal browser window (the popup UI at 800×600; the browser shows its own security-key and PIN prompt there as usual); the settings page only holds server URL and email.
 The security-key step of a login uses Vaultwarden's own `webauthn-connector.html`, framed in that window (WebAuthn
@@ -351,7 +356,7 @@ node --test tests/                       # unit tests, no server needed
 The end-to-end tests drive real browsers (Chromium and Firefox, headless) against a Vaultwarden server:
 
 ```
-node tests/run-e2e.mjs                    # all suites, local server, 4 at a time (about 70 s)
+node tests/run-e2e.mjs                    # all suites, local server, 4 at a time (about 100 s)
 node tests/run-e2e.mjs chromium passkey   # a selection
 node tests/run-e2e.mjs --jobs=2           # fewer browsers at once
 ```
