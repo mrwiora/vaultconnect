@@ -37,6 +37,17 @@ const srv = http.createServer((q, r) => {
         .observe(document.documentElement, { childList: true });</script>`);
     return;
   }
+  // Field classification: a code field next to the username (second step), an email-only step after a name field.
+  if (q.url.startsWith('/otp-step')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=login autocomplete=username style="width:300px;height:32px">
+      <br><input id=c name=login_otp inputmode=numeric maxlength=6 style="width:300px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/email-step')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
+      <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
+    return;
+  }
   r.end(`<!doctype html><body style="margin:40px">${form}`);
 }).listen(0, '127.0.0.1');
 await new Promise((r) => srv.once('listening', r));
@@ -105,6 +116,18 @@ try {
   check('fill: matching site fills without confirmation', r.ok && r.data.ok, JSON.stringify(r.data ?? r.error));
   let v = await evalIn(page, `[document.getElementById('u').value, document.getElementById('p').value]`);
   check('fill: fields filled', v[0] === 'ff-user' && v[1] === 'ff-pw', JSON.stringify(v[0]));
+
+  // Field classification (as in Chromium): never the username into a focused one-time code field; email-only step.
+  for (const [path, focus, ids, want] of [['/otp-step', 'c', ['u', 'c'], ['ff-user', '']], ['/email-step', 'n', ['n', 'e'], ['', 'ff-user']]]) {
+    const t = await newTab(`${base}${path}`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    await evalIn(t, `document.getElementById(${JSON.stringify(focus)}).focus()`);
+    r = await msg('fill', { id: itemId });
+    const got = await evalIn(t, `${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`);
+    check(`fill ${path}: username only into the username field`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify({ r: r.data ?? r.error, got }));
+    await bidi('browsingContext.close', { context: t }).catch(() => {});
+  }
 
   // Edit + history, then lock/unlock
   r = await msg('item', { id: itemId });

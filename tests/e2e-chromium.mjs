@@ -61,6 +61,17 @@ const srv = http.createServer((q, r) => {
       <input id=p2 type=password style="position:absolute;left:-5000px;width:300px;height:32px"></form>`);
     return;
   }
+  // Field classification: a code field next to the username (second step), an email-only step after a name field.
+  if (q.url.startsWith('/otp-step')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=login autocomplete=username style="width:300px;height:32px">
+      <br><input id=c name=login_otp inputmode=numeric maxlength=6 style="width:300px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/email-step')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
+      <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
+    return;
+  }
   if (q.url.startsWith('/csp')) { r.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; form-action 'self'"); r.end(cspPage); return; }
   r.end(page);
 }).listen(0, '127.0.0.1');
@@ -517,6 +528,19 @@ try {
     r = await msg(opts, 'fill', { id: keyItemId });
     const hv = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('p2').value]`);
     check('hidden/off-screen password fields are never filled', hv[1] === '' && hv[2] === '', JSON.stringify({ r: r.data ?? r.error, filled: hv.map((x) => !!x) }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Field classification: the username never goes into a one-time code field, even when that one is focused;
+  // an email-only step gets the username, a name field next to it does not.
+  for (const [path, ids, want] of [['/otp-step', ['u', 'c'], ['key-user', '']], ['/email-step', ['n', 'e'], ['', 'key-user']]]) {
+    const t = await open(loginUrl.replace('/login', path));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 400));
+    await evalIn(t, `document.getElementById(${JSON.stringify(ids[0] === 'u' ? 'c' : 'n')}).focus()`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`);
+    check(`fill ${path}: username only into the username field`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify({ r: r.data ?? r.error, got }));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 
