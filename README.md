@@ -260,7 +260,8 @@ vaultconnect/
 │   ├── ui/              ④ shared CSS, SVG icons, i18n and messaging for the pages
 │   └── offscreen/       Chrome only: clears the clipboard (Firefox does it in the background)
 ├── tests/               unit tests (node --test) and end-to-end tests for Chromium and Firefox
-└── tools/               store packages (build.mjs → dist/*.zip, *.xpi), icon generator
+├── docs/                screenshots with demo data; docs/store/: 1280×800 store images (tools/store-screenshots.mjs)
+└── tools/               store packages (build.mjs → dist/*.zip, *.xpi), store images (store-screenshots.mjs), icon generator
 ```
 
 **① `src/core/`: no extension APIs**
