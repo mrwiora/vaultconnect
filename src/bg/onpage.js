@@ -20,8 +20,18 @@ const ACCENT = '#175ddc'; // Bitwarden blue
 
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 
+// Calls run one after another: each checks what is registered and then changes it, so overlapping calls (a
+// settings change together with permissions.onAdded, the start-up sync) would register the same id twice.
+let syncQueue = Promise.resolve();
+
 /** Register / unregister the on-page script to match the settings and granted permission. */
-export async function syncContentScript() {
+export function syncContentScript() {
+  const run = syncQueue.then(syncNow);
+  syncQueue = run.catch(() => {});
+  return run;
+}
+
+async function syncNow() {
   const s = await getSettings();
   const want = s.keyInFields || s.savePrompt;
   const granted = await chrome.permissions.contains({ origins: ALL_SITES });
