@@ -137,6 +137,11 @@
     <p class="where"><span data-icon="folder"></span><span id="f-where" class="grow"></span>
       <button type="button" class="link" id="f-organize" data-i18n="organizeLink"></button></p>
     <label class="check fav"><input id="f-fav" type="checkbox"> <span data-i18n="favorite"></span></label>
+    <div id="f-passkeys" hidden>
+      <label data-i18n="passkeysTitle"></label>
+      <ul id="f-pk-list" class="pk-list"></ul>
+      <p id="f-pk-note" class="muted small" data-i18n="passkeyRemoveNote" hidden></p>
+    </div>
     <p id="f-extra" class="muted small" hidden></p>
     <p class="error" id="f-err" role="alert"></p>
   </div>
@@ -161,6 +166,10 @@
     </div>
     <button class="a-fill" data-i18n="fill"></button>
   </li>
+</template>
+<template id="pk-row">
+  <li class="pk"><div class="grow"><div class="pk-name"></div><div class="pk-meta muted small"></div></div>
+    <button type="button" class="icon" data-icon="trash" data-i18n-title="passkeyRemove"></button></li>
 </template>
 <template id="uri-row">
   <div class="inrow uri">

@@ -97,6 +97,9 @@ dot means live sync is connected.
   free as an *unlisted* add-on (upload the `.xpi` at https://addons.mozilla.org/developers/ → *Submit a New
   Add-on* → *On your own*; change `browser_specific_settings.gecko.id` in `manifest.json` to your own id first), or use Firefox Developer
   Edition / Nightly / ESR with `xpinstall.signatures.required = false`.
+- **Passkeys of a login:** the edit form lists them with account, website, creation date, key type and counter.
+  The remove button marks a passkey; it is deleted with **Save** (only from the vault: remove it in the website's
+  account settings as well).
 - **Unlock with a security key without PIN:** when adding a key, "Require the key's PIN" can be switched off after a
   warning (a touch then unlocks; whoever has the key and a copy of the browser profile can read the vault). Some
   browsers refuse the key's secret without PIN verification; the page then says so and stores nothing.

@@ -63,6 +63,38 @@ export async function encryptPasskey(p, key) {
   return out;
 }
 
+/** A login's passkeys for display: every detail except the private key. */
+export async function passkeyInfo(cipher, ring) {
+  const list = cipher.login?.fido2Credentials ?? [];
+  if (!list.length) return [];
+  const key = await ring.cipherKey(cipher);
+  return Promise.all(list.map(async (c) => ({
+    credentialId: await dec(c.credentialId, key),
+    rpId: await dec(c.rpId, key),
+    rpName: await dec(c.rpName, key),
+    userName: await dec(c.userName, key),
+    userDisplayName: await dec(c.userDisplayName, key),
+    counter: Number(await dec(c.counter, key)) || 0,
+    discoverable: (await dec(c.discoverable, key)) === 'true',
+    keyAlgorithm: await dec(c.keyAlgorithm, key),
+    keyCurve: await dec(c.keyCurve, key),
+    creationDate: c.creationDate ?? null,
+  })));
+}
+
+/** The stored passkeys without the ones whose credential id is listed; null when none is left. */
+async function withoutPasskeys(cipher, key, ids) {
+  const drop = new Set(ids);
+  const kept = [];
+  for (const c of cipher.login?.fido2Credentials ?? []) {
+    const id = await dec(c.credentialId, key);
+    if (drop.delete(id)) continue;
+    kept.push(c);
+  }
+  if (drop.size) throw new Error('The passkey to remove is no longer stored, sync and try again');
+  return kept.length ? kept : null;
+}
+
 /** All passkeys of a login, decrypted (includes the private key: use, then drop). */
 export async function decryptPasskeys(cipher, ring) {
   const list = cipher.login?.fido2Credentials ?? [];
@@ -155,6 +187,7 @@ export async function encryptLoginUpdate(cipher, item, ring, { userId }) {
       passwordRevisionDate: passwordChanged ? new Date().toISOString() : cipher.login?.passwordRevisionDate ?? null,
       ...(item.passkey ? { fido2Credentials: [...(cipher.login?.fido2Credentials ?? []), await encryptPasskey(item.passkey, key)] } : {}),
       ...(item.passkeyCounter ? { fido2Credentials: await withCounter(cipher, key, item.passkeyCounter) } : {}),
+      ...(item.removePasskeys?.length ? { fido2Credentials: await withoutPasskeys(cipher, key, item.removePasskeys) } : {}),
     },
     passwordHistory,
     lastKnownRevisionDate: revisionDate, // lets the server reject edits based on stale data

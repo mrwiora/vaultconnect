@@ -2,7 +2,7 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
@@ -55,7 +55,7 @@ export async function item({ id }) {
     uris: e.uris, folderId: e.folderId, favorite: e.favorite,
     organizationId: e.organizationId, collectionIds: e.collectionIds,
     readOnly: e.readOnly, hidePasswords: e.hidePasswords,
-    customFields: s.fields.length, passkeys: e.passkeys, attachments: c.attachments?.length ?? 0,
+    customFields: s.fields.length, passkeys: await passkeyInfo(c, state.ring), attachments: c.attachments?.length ?? 0,
   };
 }
 
@@ -77,6 +77,7 @@ function cleanItem(raw) {
     totp: str(raw.totp).trim() || null,
     notes: str(raw.notes).trim() || null,
     uris, folderId, favorite: !!raw.favorite,
+    removePasskeys: (Array.isArray(raw.removePasskeys) ? raw.removePasskeys : []).filter((v) => typeof v === 'string' && v).slice(0, 100),
   };
 }
 

@@ -97,3 +97,8 @@ footer #status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; t
 .login-body #lg-btn { margin-top: 8px; }
 .login-body .full { width: 100%; }
 #unlock-key.primary { margin: 0 0 14px; }
+
+.pk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pk { display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 12px; border-radius: var(--r-m); background: var(--field); }
+.pk .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pk.removed .pk-name, .pk.removed .pk-meta { text-decoration: line-through; opacity: .6; }
