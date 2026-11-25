@@ -174,7 +174,8 @@ export async function handlePageMessage(msg, sender) {
     case 'page:matches': {
       if (!s.keyInFields || blocked) return { items: [], locked: !unlocked };
       if (!unlocked) return { items: [], locked: true };
-      const list = matchesFor(url).slice(0, MAX_MENU_ITEMS);
+      // A one-time code field: only logins with a TOTP secret can fill it.
+      const list = matchesFor(url).filter((e) => msg.kind !== 'otp' || e.hasTotp).slice(0, MAX_MENU_ITEMS);
       const items = [];
       for (const e of list) {
         const sec = await loginSecrets(state.ciphers.get(e.id), state.ring);

@@ -27,7 +27,7 @@ pages unless an on-page feature is explicitly enabled.
 
 | | |
 |---|---|
-| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. |
+| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields). |
 | **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Injected on demand with chrome.scripting.executeScript. Must be self-contained (it is serialised).
 
-export function fillPage(expectedOrigin, username, password) {
+export function fillPage(expectedOrigin, username, password, totp = null) {
   // The tab may have navigated between the user's click and injection.
   if (location.origin !== expectedOrigin) return { error: 'Page changed, fill aborted' };
 
@@ -16,6 +16,17 @@ export function fillPage(expectedOrigin, username, password) {
     return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05;
   };
   const usable = (el) => !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore') && visible(el);
+  // Why a field is not used (for the debug log when nothing could be filled; no values, no names).
+  const skipped = (el) => {
+    if (el.disabled) return 'disabled';
+    if (el.readOnly) return 'read-only';
+    if (el.hasAttribute('data-bwignore')) return 'ignored';
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.height < 8) return `size ${Math.round(r.width)}x${Math.round(r.height)}`;
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return 'off-screen';
+    if (!visible(el)) return 'hidden by style';
+    return 'usable';
+  };
   // Field classification, first match wins (the same rules as the Android app's FormParser): a one-time code
   // field is recognised before anything else, so it is never taken for the username ("login_otp" is a code field).
   const OTP_WORDS = /(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|one[-_ ]?time|onetime|verification[-_ ]?code|auth(entication)?[-_ ]?code|authenticator|security[-_ ]?code|sms[-_ ]?code|two[-_ ]?factor|bestätigungscode|sicherheitscode|einmal/;
@@ -33,7 +44,8 @@ export function fillPage(expectedOrigin, username, password) {
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
     if (type === 'password') return 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
-    if (ac.includes('username') || ac.includes('email') || type === 'email' || USER_WORDS.test(words)) return 'username';
+    // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
+    if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
 
@@ -73,9 +85,31 @@ export function fillPage(expectedOrigin, username, password) {
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   };
 
+  // One-time code: the focused code field, else the first one. Split inputs (one box per digit) get one digit each.
+  let filledOtp = false;
+  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp');
+  if (totp && otpFields.length) {
+    const boxes = otpFields.filter((i) => i.maxLength === 1);
+    if (boxes.length >= totp.length) {
+      [...totp].forEach((d, i) => setValue(boxes[i], d));
+    } else {
+      setValue(focused && kinds.get(focused) === 'otp' ? focused : otpFields[0], totp);
+    }
+    filledOtp = true;
+  }
+
   let filledUser = false, filledPw = false;
   if (userField && username) { setValue(userField, username); filledUser = true; }
   if (pwField && password) { setValue(pwField, password); filledPw = true; }
-  (pwField ?? userField)?.focus();
-  return { user: filledUser, password: filledPw };
+  (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
+  // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).
+  const r = { user: filledUser, password: filledPw, otp: filledOtp, found: { user: !!userField, password: !!pwField, otp: otpFields.length > 0 } };
+  if (!filledUser && !filledPw && !filledOtp) {
+    // Nothing filled: what the page had, for the debug log (type / kind / why skipped), and where it was.
+    r.seen = all.filter((el) => !['hidden', 'submit', 'button', 'checkbox', 'radio', 'image', 'reset', 'file'].includes((el.getAttribute('type') ?? '').toLowerCase()))
+      .slice(0, 12).map((el) => `${(el.getAttribute('type') || 'text').toLowerCase()}/${classify(el) ?? '-'}/${skipped(el)}`);
+    r.frames = document.querySelectorAll('iframe').length;
+    r.top = window === window.top;
+  }
+  return r;
 }

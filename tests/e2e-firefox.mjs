@@ -43,6 +43,11 @@ const srv = http.createServer((q, r) => {
       <br><input id=c name=login_otp inputmode=numeric maxlength=6 style="width:300px;height:32px"></form>`);
     return;
   }
+  if (q.url.startsWith('/otp-boxes')) {
+    r.end(`<!doctype html><body style="margin:40px"><form>${[1, 2, 3, 4, 5, 6].map((i) =>
+      `<input id=b${i} name=otp${i} inputmode=numeric maxlength=1 style="width:30px;height:32px">`).join('')}</form>`);
+    return;
+  }
   if (q.url.startsWith('/email-step')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
@@ -103,7 +108,7 @@ try {
   check('no plaintext secrets in storage.local', !stored.includes(password));
 
   // Create a login for the local test site
-  r = await msg('save', { item: { name: 'FF key test', username: 'ff-user', password: 'ff-pw', uris: [{ uri: '127.0.0.1' }] } });
+  r = await msg('save', { item: { name: 'FF key test', username: 'ff-user', password: 'ff-pw', totp: 'JBSWY3DPEHPK3PXP', uris: [{ uri: '127.0.0.1' }] } });
   check('create login', r.ok, r.error ?? '');
   const itemId = r.data?.id;
   if (itemId) created.push(itemId);
@@ -118,14 +123,20 @@ try {
   check('fill: fields filled', v[0] === 'ff-user' && v[1] === 'ff-pw', JSON.stringify(v[0]));
 
   // Field classification (as in Chromium): never the username into a focused one-time code field; email-only step.
-  for (const [path, focus, ids, want] of [['/otp-step', 'c', ['u', 'c'], ['ff-user', '']], ['/email-step', 'n', ['n', 'e'], ['', 'ff-user']]]) {
+  const code = /^\d{6}$/;
+  for (const [path, focus, ids, want] of [
+    ['/otp-step', 'c', ['u', 'c'], ['ff-user', code]],
+    ['/email-step', 'n', ['n', 'e'], ['', 'ff-user']],
+    ['/otp-boxes', 'b1', ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'], [/^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/]],
+  ]) {
     const t = await newTab(`${base}${path}`);
     await bidi('browsingContext.activate', { context: t });
     await sleep(300);
     await evalIn(t, `document.getElementById(${JSON.stringify(focus)}).focus()`);
     r = await msg('fill', { id: itemId });
     const got = await evalIn(t, `${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`);
-    check(`fill ${path}: username only into the username field`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify({ r: r.data ?? r.error, got }));
+    const ok = want.every((w, i) => (w instanceof RegExp ? w.test(got[i]) : got[i] === w));
+    check(`fill ${path}: username into the username field, the one-time code into the code field(s)`, ok, JSON.stringify({ r: r.data ?? r.error, got }));
     await bidi('browsingContext.close', { context: t }).catch(() => {});
   }
 

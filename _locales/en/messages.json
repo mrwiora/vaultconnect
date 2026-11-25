@@ -224,6 +224,9 @@
   "saved": {
     "message": "Saved"
   },
+  "draftRestored": {
+    "message": "Your unsaved changes are back. Save or cancel them."
+  },
   "showPassword": {
     "message": "Show / hide password"
   },

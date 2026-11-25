@@ -67,6 +67,27 @@ const srv = http.createServer((q, r) => {
       <br><input id=c name=login_otp inputmode=numeric maxlength=6 style="width:300px;height:32px"></form>`);
     return;
   }
+  // Amazon's sign-in (2026-11): email or phone field with autocomplete="webauthn", a hidden password field as a hint
+  // for password managers. /amazon: the variant a user reported, /amazon-email: the type="email" variant.
+  if (q.url.startsWith('/amazon')) {
+    const field = q.url.startsWith('/amazon-email')
+      ? `<input type="email" maxlength="128" id="ap_email" autocomplete="webauthn" name="email" spellcheck="false" class="a-input-text" aria-required="true">`
+      : `<input type="text" id="ap_email_login" autocomplete="webauthn" name="email" class="a-input-text" data-tablayoutweblabtreatment="false" aria-label="Enter mobile number or email" inputmode="email">`;
+    r.end(`<!doctype html><style>.hide{display:none}</style><body style="margin:40px"><form name="signIn" method="post" novalidate action="/amazon">
+      <input type="hidden" name="appActionToken" value="x">${field}
+      <input type="password" maxlength="1024" id="ap-credential-autofill-hint" name="password" spellcheck="false" class="a-input-text hide" aria-required="true">
+      <input id="continue" class="a-button-input" type="submit"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/webauthn-only')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=k name=kundennummer autocomplete="webauthn" style="width:300px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/otp-boxes')) {
+    r.end(`<!doctype html><body style="margin:40px"><form>${[1, 2, 3, 4, 5, 6].map((i) =>
+      `<input id=b${i} name=otp${i} inputmode=numeric maxlength=1 style="width:30px;height:32px">`).join('')}</form>`);
+    return;
+  }
   if (q.url.startsWith('/email-step')) {
     r.end(`<!doctype html><body style="margin:40px"><form><input id=n name=first_name style="width:300px;height:32px">
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
@@ -368,11 +389,46 @@ try {
     await shot('popup-locked.png');
     await msg(opts, 'unlock', { password });
   }
+  // Unsaved edits survive the popup closing (it closes whenever it loses focus): reopened, it continues the edit;
+  // Cancel drops the draft, and so does a lock (the draft holds the password).
+  {
+    const popupUrl = `chrome-extension://${extId}/src/popup/popup.html`;
+    const edit = await open(popupUrl);
+    await waitFor(edit, `!!document.querySelector('#items li[data-id] .a-edit')`);
+    await evalIn(edit, `document.querySelector('#items li[data-id] .a-edit').click()`);
+    await waitFor(edit, `!document.getElementById('v-item').hidden`);
+    const editedId = await evalIn(edit, `document.querySelector('#items li[data-id]')?.dataset.id ?? ''`);
+    await evalIn(edit, `(() => { const u = document.getElementById('f-user'); u.value = 'draft-user'; u.dispatchEvent(new Event('input', { bubbles: true }));
+      const n = document.getElementById('f-notes'); n.value = 'draft note'; n.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await new Promise((res) => setTimeout(res, 600));
+    await cdp('Target.closeTarget', { targetId: edit.targetId });
+    let again = await open(popupUrl);
+    const restored = await waitFor(again, `!document.getElementById('v-item').hidden && document.getElementById('f-user').value === 'draft-user' && document.getElementById('f-notes').value === 'draft note'`, 5000);
+    check('popup: unsaved edit restored after the popup closed', !!restored, await evalIn(again, `document.getElementById('status').textContent`));
+    r = await msg(opts, 'item', { id: editedId });
+    check('popup: the draft was not saved by itself', r.ok && r.data.username !== 'draft-user', JSON.stringify(r.data?.username));
+    await evalIn(again, `document.getElementById('f-cancel').click()`);
+    await new Promise((res) => setTimeout(res, 300));
+    await cdp('Target.closeTarget', { targetId: again.targetId });
+    again = await open(popupUrl);
+    await waitFor(again, `!!document.querySelector('#items li[data-id]')`);
+    check('popup: after Cancel the list opens, no draft', await evalIn(again, `document.getElementById('v-item').hidden`));
+    await evalIn(again, `document.querySelector('#items li[data-id] .a-edit').click()`);
+    await waitFor(again, `!document.getElementById('v-item').hidden`);
+    await evalIn(again, `(() => { const u = document.getElementById('f-user'); u.value = 'draft-2'; u.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await new Promise((res) => setTimeout(res, 600));
+    await cdp('Target.closeTarget', { targetId: again.targetId });
+    check('popup: a draft is kept in memory', !!(await msg(opts, 'editDraftGet')).data);
+    await msg(opts, 'lock');
+    await msg(opts, 'unlock', { password });
+    check('popup: a lock drops the draft', (await msg(opts, 'editDraftGet')).data === null);
+  }
+
   const frame = await evalIn(popup, `(() => { const r = document.body.getBoundingClientRect(); return [r.width, r.height]; })()`);
   check('popup frame is fixed at 400x560', frame[0] === 400 && frame[1] === 560, JSON.stringify(frame));
 
   // ---------- On-page key and save prompt ----------
-  r = await msg(opts, 'save', { item: { name: 'Key test', username: 'key-user', password: 'key-pw', uris: [{ uri: '127.0.0.1' }], favorite: true } }); // favourite: first in the on-page list, whatever else the account holds
+  r = await msg(opts, 'save', { item: { name: 'Key test', username: 'key-user', password: 'key-pw', totp: 'JBSWY3DPEHPK3PXP', uris: [{ uri: '127.0.0.1' }], favorite: true } }); // favourite: first in the on-page list, whatever else the account holds
   if (r.ok) created.push(r.data.id);
   const keyItemId = r.data?.id;
   r = await msg(opts, 'setSettings', { settings: { keyInFields: true, savePrompt: true } });
@@ -533,14 +589,25 @@ try {
 
   // Field classification: the username never goes into a one-time code field, even when that one is focused;
   // an email-only step gets the username, a name field next to it does not.
-  for (const [path, ids, want] of [['/otp-step', ['u', 'c'], ['key-user', '']], ['/email-step', ['n', 'e'], ['', 'key-user']]]) {
+  const code = /^\d{6}$/;
+  for (const [path, focus, ids, want] of [
+    ['/otp-step', 'c', ['u', 'c'], ['key-user', code]],
+    ['/email-step', 'n', ['n', 'e'], ['', 'key-user']],
+    ['/otp-boxes', 'b1', ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'], [/^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/, /^\d$/]],
+    // The hidden password field stays empty: invisible fields are never filled.
+    ['/amazon', 'ap_email_login', ['ap_email_login', 'ap-credential-autofill-hint'], ['key-user', '']],
+    ['/amazon-email', 'ap_email', ['ap_email', 'ap-credential-autofill-hint'], ['key-user', '']],
+    // Only the webauthn marker says it is the username field (no name, label or type hint).
+    ['/webauthn-only', 'k', ['k'], ['key-user']],
+  ]) {
     const t = await open(loginUrl.replace('/login', path));
     await cdp('Target.activateTarget', { targetId: t.targetId });
     await new Promise((res) => setTimeout(res, 400));
-    await evalIn(t, `document.getElementById(${JSON.stringify(ids[0] === 'u' ? 'c' : 'n')}).focus()`);
+    await evalIn(t, `document.getElementById(${JSON.stringify(focus)}).focus()`);
     r = await msg(opts, 'fill', { id: keyItemId });
     const got = await evalIn(t, `${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`);
-    check(`fill ${path}: username only into the username field`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify({ r: r.data ?? r.error, got }));
+    const ok = want.every((w, i) => (w instanceof RegExp ? w.test(got[i]) : got[i] === w));
+    check(`fill ${path}: username into the username field, the one-time code into the code field(s)`, ok, JSON.stringify({ r: r.data ?? r.error, got }));
     await cdp('Target.closeTarget', { targetId: t.targetId });
   }
 

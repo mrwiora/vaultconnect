@@ -69,7 +69,8 @@
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
     if (type === 'password') return 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
-    if (ac.includes('username') || ac.includes('email') || type === 'email' || USER_WORDS.test(words)) return 'username';
+    // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
+    if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
   const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
@@ -87,7 +88,9 @@
       if (ac === 'new-password' || NEW_HINT.test(hintText(el)) || pwFields(scopeOf(el)).length >= 2) return 'new';
       return 'login';
     }
-    // A username or email field, also alone (the first step of multi-step logins); never a one-time code field.
+    // A username or email field, also alone (the first step of multi-step logins); a one-time code field gets the
+    // login's current code.
+    if (k === 'otp') return 'otp';
     return k === 'username' ? 'login' : null;
   }
 
@@ -265,7 +268,9 @@
     if (data.locked) {
       const m = document.createElement('div'); m.className = 'msg'; m.textContent = 'VaultConnect is locked'; menu.append(m);
     }
-    for (const it of data.items) menu.append(entry('', it.name || '(no name)', it.username || '', () => fillWith(it.id)));
+    for (const it of data.items) {
+      menu.append(entry('', it.name || '(no name)', kind === 'otp' ? 'one-time code' : it.username || '', () => fillWith(it.id)));
+    }
     menu.append(Object.assign(document.createElement('div'), { className: 'sep' }));
     const foot = document.createElement('div');
     foot.className = 'foot';

@@ -205,7 +205,7 @@ export async function setUnlocked(userKey, sync) {
   const generation = lockGeneration;
   await session.set({ userKey: userKey.toB64(), lastActivity: Date.now() });
   if (generation !== lockGeneration || !(await buildIndex(sync, userKey, generation))) {
-    await session.remove(['userKey', 'lastActivity']); // a lock came in between: it wins
+    await session.remove(['userKey', 'lastActivity', 'editDraft']); // a lock came in between: it wins
     throw new Error('Locked');
   }
 }
@@ -251,7 +251,7 @@ export async function clearUnlocked() {
   restoring = null;
   // state.api goes too: it holds the decrypted tokens.
   Object.assign(state, { ring: null, api: null, index: [], ciphers: new Map(), failures: 0, folders: [], orgs: [], collections: [] });
-  const removal = (locking = session.remove(['userKey', 'lastActivity']));
+  const removal = (locking = session.remove(['userKey', 'lastActivity', 'editDraft']));
   try { await removal; } finally { if (locking === removal) locking = null; }
 }
 

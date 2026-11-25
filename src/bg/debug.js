@@ -4,7 +4,12 @@
 // call sites pass only types, paths, ids, counts and timings, and `redact` masks anything that
 // looks sensitive as a second line of defence. Kept in memory and storage.session (RAM) only.
 
+import { API_LEVEL } from '../core/version.js';
+
 const MAX_ENTRIES = 500;
+
+/** Which code is running: manifest version and message level (two copies of one version can differ). */
+export const buildVersion = () => `${globalThis.chrome?.runtime?.getManifest?.().version ?? '?'} (api ${API_LEVEL})`;
 const SENSITIVE = /pass|token|key|secret|totp|otp|user|email|name|note|value|uri|url|cipher(?!Id)|data|body|hash|salt/i;
 
 let enabled = false;
@@ -26,7 +31,7 @@ export async function setDebugEnabled(on) {
   await initDebug();
   enabled = !!on;
   if (!enabled) await clearDebugLog();
-  else dlog('debug', 'debug log enabled');
+  else dlog('debug', 'debug log enabled', { version: buildVersion() });
 }
 
 export async function getDebugLog() {
