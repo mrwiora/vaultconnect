@@ -1158,5 +1158,20 @@
         "content": "$1"
       }
     }
+  },
+  "keyRequirePin": {
+    "message": "Require the key’s PIN to unlock (recommended)"
+  },
+  "keyNoPinWarning": {
+    "message": "Without the PIN, a touch of the key unlocks the vault. Whoever has this security key and a copy of this browser profile (it holds the vault key, encrypted for this key) can read your whole vault — no PIN protects it any more. Keep the key apart from this computer."
+  },
+  "keyNoPinConfirm": {
+    "message": "I understand: this key unlocks without its PIN"
+  },
+  "keyErr_noPinRefused": {
+    "message": "This browser or key would not give the key’s secret without its PIN (or the request was cancelled). Register the key with its PIN, or try again."
+  },
+  "keyWithoutPin": {
+    "message": "without PIN"
   }
 }

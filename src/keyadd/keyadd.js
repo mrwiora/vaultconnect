@@ -29,14 +29,24 @@ function finished(name) {
   $('close-btn').focus();
 }
 
+// Default: the key's PIN is required. Without it, a tap unlocks: allowed only after the warning is confirmed.
+const noPinChosen = () => !$('require-pin').checked;
+function updatePinChoice() {
+  $('no-pin-warning').hidden = !noPinChosen();
+  $('register-btn').disabled = noPinChosen() && !$('no-pin-ok').checked;
+}
+$('require-pin').onchange = updatePinChoice;
+$('no-pin-ok').onchange = updatePinChoice;
+
 $('p-register').onsubmit = async (ev) => {
   ev.preventDefault();
+  if (noPinChosen() && !$('no-pin-ok').checked) return;
   const btn = $('register-btn');
   btn.disabled = true;
   $('err').textContent = '';
   const name = $('key-name').value.trim();
   try {
-    const r = await enrollKey(name, status);
+    const r = await enrollKey(name, status, { noPin: noPinChosen() });
     if (r.done) {
       $('st-activate').classList.add('skipped'); // the key gave its secret while registering
       finished(name);
@@ -48,7 +58,7 @@ $('p-register').onsubmit = async (ev) => {
   } catch (e) {
     $('err').textContent = keyErrorText(e);
   } finally {
-    btn.disabled = false;
+    updatePinChoice();
   }
 };
 

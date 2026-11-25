@@ -15,4 +15,9 @@ main { flex: 1; width: 100%; max-width: 520px; margin: 0 auto; padding: 24px 20p
 .steps li.done .n { background: var(--ok); color: #fff; }
 .steps li.skipped { opacity: .5; text-decoration: line-through; }
 .lead { font-size: 15px; margin: 0 0 12px; }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.warning { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-m); color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.warning p { margin: 0 0 4px; }
+.warning .check { margin-top: 6px; color: var(--fg); }
 .pane button.primary { margin-top: 16px; min-width: 180px; }

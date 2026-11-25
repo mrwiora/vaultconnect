@@ -42,20 +42,27 @@ async function ceremony(what, status, run) {
   }
 }
 
-/** One assertion with PRF; returns { credentialId, prf } (both base64url). */
+/**
+ * One assertion with PRF; returns { credentialId, prf } (both base64url). Keys registered without PIN (`noPin`) are
+ * asked with userVerification "discouraged" (a tap); the others with "required" (PIN). The key gives a different
+ * secret in each mode, so one request covers keys of one mode only.
+ */
 async function prfAssertion(entries, status, what) {
   const rpId = entries[0]?.rpId ?? null; // keys of one browser share it (null: the extension itself)
   entries = entries.filter((e) => (e.rpId ?? null) === rpId);
+  const noPin = !!entries[0]?.noPin;
+  entries = entries.filter((e) => !!e.noPin === noPin);
   const a = await ceremony(what, status, () => navigator.credentials.get({ publicKey: {
     ...(rpId ? { rpId } : {}),
-    challenge: random(32), timeout: 120_000, userVerification: 'required',
+    challenge: random(32), timeout: 120_000, userVerification: noPin ? 'discouraged' : 'required',
     allowCredentials: entries.map((e) => ({ type: 'public-key', id: fromB64u(e.id) })),
     extensions: { prf: { evalByCredential: Object.fromEntries(entries.map((e) => [e.id, { first: fromB64u(e.salt) }])) } },
   } }));
   const out = a.getClientExtensionResults().prf?.results?.first;
   if (!out) throw new KeyUnlockError('noPrf');
-  if (!uvSet(a.response.authenticatorData)) throw new KeyUnlockError('noUv'); // the key did not check its PIN
-  return { credentialId: b64u(a.rawId), prf: b64u(out) };
+  const uv = uvSet(a.response.authenticatorData);
+  if (!noPin && !uv) throw new KeyUnlockError('noUv'); // the key did not check its PIN
+  return { credentialId: b64u(a.rawId), prf: b64u(out), uv };
 }
 
 /**
@@ -63,14 +70,14 @@ async function prfAssertion(entries, status, what) {
  * registering, so keys that support it need a single PIN entry: returns { done: true }. Otherwise returns
  * { done: false, pending } and activateKey(pending) reads the secret in a second, separate confirmation.
  */
-export async function enrollKey(name, status) {
+export async function enrollKey(name, status, { noPin = false } = {}) {
   const o = await send('keyEnrollBegin');
   const cred = await ceremony('register', status, () => navigator.credentials.create({ publicKey: {
     rp: { name: 'VaultConnect', ...(o.rpId ? { id: o.rpId } : {}) }, // Firefox: the server's host (see keyRpId)
     user: { id: fromB64u(o.userId), name: o.email, displayName: `VaultConnect unlock (${o.email})` },
     challenge: random(32), timeout: 120_000,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }, { type: 'public-key', alg: -257 }],
-    authenticatorSelection: { userVerification: 'required', residentKey: 'discouraged' },
+    authenticatorSelection: { userVerification: noPin ? 'discouraged' : 'required', residentKey: 'discouraged' },
     excludeCredentials: o.exclude.map((id) => ({ type: 'public-key', id: fromB64u(id) })),
     extensions: { prf: { eval: { first: fromB64u(o.salt) } } },
   } }));
@@ -78,33 +85,51 @@ export async function enrollKey(name, status) {
   if (!prf?.enabled) throw new KeyUnlockError('noPrf');
   const id = b64u(cred.rawId);
   const first = prf.results?.first;
-  if (first) {
+  // Without PIN the secret is always read in the second step: a key may check its PIN while registering anyway,
+  // and the secret it gives then is the PIN one, not the one a tap gives later.
+  if (first && !noPin) {
     // Secret delivered with the registration (key checked its PIN: UV flag), same value unlocking will get.
     const authData = cred.response.getAuthenticatorData?.();
     if (!authData || !uvSet(authData)) throw new KeyUnlockError('noUv');
     await send('keyEnrollFinish', { credentialId: id, salt: o.salt, prf: b64u(first), name });
     return { done: true };
   }
-  return { done: false, pending: { id, salt: o.salt, name, rpId: o.rpId } };
+  return { done: false, pending: { id, salt: o.salt, name, rpId: o.rpId, noPin } };
 }
 
-/** Second step for keys that give the secret only when signing in: one more PIN + touch. */
-export async function activateKey({ id, salt, name, rpId }, status) {
-  const r = await prfAssertion([{ id, salt, rpId }], status, 'activate');
+/** Second step: keys that give the secret only when signing in, and every key registered without PIN. */
+export async function activateKey({ id, salt, name, rpId, noPin = false }, status) {
+  let r;
+  try {
+    r = await prfAssertion([{ id, salt, rpId, noPin }], status, 'activate');
+  } catch (e) {
+    // Browsers may refuse the PRF secret without user verification (Chromium's virtual authenticator does).
+    if (noPin && e?.name === 'NotAllowedError') throw new KeyUnlockError('noPinRefused');
+    throw e;
+  }
+  // Tap-only keys must give the tap secret: if the key or browser checked the PIN anyway, the secret is the PIN one,
+  // which a later unlock with a tap could never reproduce. Then this key cannot be used without PIN here.
+  if (noPin && r.uv) throw new KeyUnlockError('noPinRefused');
   if (r.credentialId !== id) throw new KeyUnlockError('wrongKey');
-  return send('keyEnrollFinish', { credentialId: id, salt, prf: r.prf, name });
+  return send('keyEnrollFinish', { credentialId: id, salt, prf: r.prf, name, noPin });
 }
 
 /** A registered key's answer ({ credentialId, prf }, after its PIN): to unlock, or to confirm it is the user. */
 export async function keyAnswer(status, what = 'unlock') {
   const entries = await send('keyUnlockOptions');
   if (!entries.length) throw new KeyUnlockError('none');
-  return prfAssertion(entries, status, what);
+  // Keys without PIN first (a tap); if that is not the key at hand, the ones with PIN.
+  const tap = entries.filter((e) => e.noPin), pin = entries.filter((e) => !e.noPin);
+  if (tap.length && pin.length) {
+    try { return await prfAssertion(tap, status, what); } catch { return prfAssertion(pin, status, what); }
+  }
+  return prfAssertion(tap.length ? tap : pin, status, what);
 }
 
 /** Unlock the vault with one of the registered keys. */
 export async function unlockWithKey(status) {
-  return send('unlockWithKey', await keyAnswer(status, 'unlock'));
+  const { credentialId, prf } = await keyAnswer(status, 'unlock');
+  return send('unlockWithKey', { credentialId, prf });
 }
 
 /** User-facing text for a failed ceremony (browser errors and VaultConnect's own checks). */

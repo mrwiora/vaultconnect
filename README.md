@@ -97,6 +97,9 @@ dot means live sync is connected.
   free as an *unlisted* add-on (upload the `.xpi` at https://addons.mozilla.org/developers/ → *Submit a New
   Add-on* → *On your own*; change `browser_specific_settings.gecko.id` in `manifest.json` to your own id first), or use Firefox Developer
   Edition / Nightly / ESR with `xpinstall.signatures.required = false`.
+- **Unlock with a security key without PIN:** when adding a key, "Require the key's PIN" can be switched off after a
+  warning (a touch then unlocks; whoever has the key and a copy of the browser profile can read the vault). Some
+  browsers refuse the key's secret without PIN verification; the page then says so and stores nothing.
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
