@@ -1,0 +1,11 @@
+# Test-only: a software FIDO2 security key on Linux UHID for the "softkey" e2e suite (tests/e2e-softkey.mjs).
+[package]
+name = "vaultconnect-softkey"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+soft-fido2 = { git = "https://github.com/pando85/soft-fido2", tag = "v0.19.0" }
+soft-fido2-transport = { git = "https://github.com/pando85/soft-fido2", tag = "v0.19.0" }

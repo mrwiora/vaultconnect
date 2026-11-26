@@ -44,14 +44,15 @@ async function marionetteClient(port) {
 }
 
 /**
- * @param {{ ext: string, work: string, geckoId: string, binary?: string, virtualKey?: boolean, prefs?: object }} o
+ * @param {{ ext: string, work: string, geckoId: string, binary?: string, virtualKey?: boolean, prefs?: object,
+ *   display?: string }} o  display: an X display (e.g. Xvfb ':99') to run with the browser UI instead of headless
  *        prefs: extra Firefox preferences for this test profile
  *        virtualKey: add a virtual FIDO2 key with PIN (user verification) and PRF, like a YubiKey 5
  * @returns helpers: bidi(method, params), evalIn(context, expr), waitFor(context, expr, ms), contexts(),
- *          newTab(url), install() → settings-page context, extUrl(path), close();
+ *          newTab(url), install() → settings-page context, extUrl(path), close(), events (BiDi events);
  *          with virtualKey also marionette(command, params) and authenticatorId
  */
-export async function launchFirefox({ ext, work, geckoId, binary = process.argv[2] ?? 'firefox', virtualKey = false, prefs = {} }) {
+export async function launchFirefox({ ext, work, geckoId, binary = process.argv[2] ?? 'firefox', virtualKey = false, prefs = {}, display = null }) {
   const profile = join(work, 'profile');
   await mkdir(profile);
   await writeFile(join(profile, 'user.js'), [
@@ -73,8 +74,8 @@ export async function launchFirefox({ ext, work, geckoId, binary = process.argv[
     execFileSync('certutil', ['-N', '-d', `sql:${profile}`, '--empty-password']);
     execFileSync('certutil', ['-A', '-d', `sql:${profile}`, '-n', 'VaultConnect test CA', '-t', 'C,,', '-i', process.env.VAULTCONNECT_TEST_CA]);
   }
-  const proc = spawn(binary, ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', ...(virtualKey ? ['--marionette'] : [])],
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' } });
+  const proc = spawn(binary, [...(display ? [] : ['--headless']), '--no-remote', '--profile', profile, '--remote-debugging-port', '0', ...(virtualKey ? ['--marionette'] : [])],
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1', ...(display ? { DISPLAY: display } : {}) } });
   const bidiUrl = await new Promise((resolve, reject) => {
     let buf = '';
     const on = (d) => { buf += d; const m = /WebDriver BiDi listening on (ws:\/\/\S+)/.exec(buf); if (m) resolve(m[1]); };
@@ -99,8 +100,10 @@ export async function launchFirefox({ ext, work, geckoId, binary = process.argv[
   await new Promise((r, j) => { ws.addEventListener('open', r, { once: true }); ws.addEventListener('error', j, { once: true }); });
   let seq = 0;
   const pending = new Map();
+  const events = []; // BiDi events (after session.subscribe)
   ws.addEventListener('message', (ev) => {
     const m = JSON.parse(ev.data);
+    if (m.type === 'event') events.push(m);
     if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.type === 'error' ? p.reject(new Error(`${m.error}: ${m.message}`)) : p.resolve(m.result); }
   });
   const bidi = (method, params = {}) => new Promise((resolve, reject) => {
@@ -146,7 +149,7 @@ export async function launchFirefox({ ext, work, geckoId, binary = process.argv[
     await new Promise((r) => { if (proc.exitCode != null) r(); else proc.once('exit', r); setTimeout(r, 3000); });
   };
   return {
-    bidi, evalIn, waitFor, contexts, newTab, install, close, extUrl: (p) => `moz-extension://${UUID}/${p}`,
+    bidi, evalIn, waitFor, contexts, newTab, install, close, events, extUrl: (p) => `moz-extension://${UUID}/${p}`,
     marionette: marionette?.send ?? null, authenticatorId,
   };
 }
