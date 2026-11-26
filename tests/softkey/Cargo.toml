@@ -6,8 +6,9 @@ edition = "2024"
 publish = false
 license = "AGPL-3.0-or-later"
 
-# Pinned to the upstream commit with complete hmac-secret (wrapped credentials, separate secrets with / without
-# UV, advertised in getInfo); after the next release a version tag can replace it.
+# Pinned to the upstream commit with RP-bound wrapped credential IDs (#190, #191): before it, credentials for
+# long RP IDs (Chrome's "chrome-extension://…") exceeded maxCredentialIdLength. After the next release a version
+# tag can replace it.
 [dependencies]
-soft-fido2 = { git = "https://github.com/pando85/soft-fido2", rev = "53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d" }
-soft-fido2-transport = { git = "https://github.com/pando85/soft-fido2", rev = "53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d" }
+soft-fido2 = { git = "https://github.com/pando85/soft-fido2", rev = "ae487143fca35609702825c35c234177d694fbec" }
+soft-fido2-transport = { git = "https://github.com/pando85/soft-fido2", rev = "ae487143fca35609702825c35c234177d694fbec" }

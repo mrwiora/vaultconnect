@@ -131,8 +131,7 @@ impl CommandHandler for Handler {
             .map_err(|_| soft_fido2_transport::Error::Other("lock".into()))?
             .handle(data, &mut response)
             .map_err(|_| soft_fido2_transport::Error::Other("command failed".into()))?;
-        event(&format!("ctap 0x{:02x} -> status 0x{:02x}", data.first().copied().unwrap_or(0),
-            response.first().copied().unwrap_or(0)));
+        event(&format!("ctap {} -> status 0x{:02x}", command_name(data), response.first().copied().unwrap_or(0)));
         if std::env::var_os("SOFTKEY_DEBUG").is_some() {
             let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
             event(&format!("request {}", hex(data)));
@@ -140,6 +139,52 @@ impl CommandHandler for Handler {
         }
         Ok(response)
     }
+}
+
+/// "makeCredential", "clientPin/getPINRetries", … for the event log. The tests wait for "clientPin/getPINRetries":
+/// browsers ask for the remaining tries right before they show their PIN dialog.
+fn command_name(data: &[u8]) -> String {
+    let name = match data.first() {
+        Some(0x01) => "makeCredential",
+        Some(0x02) => "getAssertion",
+        Some(0x04) => "getInfo",
+        Some(0x06) => "clientPin",
+        Some(0x07) => "reset",
+        Some(0x08) => "getNextAssertion",
+        Some(0x0a) => "credentialManagement",
+        Some(0x0b) => "selection",
+        Some(0x0d) => "config",
+        Some(c) => return format!("0x{c:02x}"),
+        None => return "empty".into(),
+    };
+    if name != "clientPin" {
+        return name.into();
+    }
+    // Canonical CBOR map {1: pinUvAuthProtocol (optional for getPINRetries), 2: subCommand, …}: keys and these
+    // values are small unsigned integers (one byte each), so the pairs before subCommand can be stepped over.
+    let Some(&header) = data.get(1) else { return name.into() };
+    let pairs = if (0xa0..=0xb7).contains(&header) { usize::from(header - 0xa0) } else { return name.into() };
+    let mut sub = None;
+    for i in 0..pairs {
+        match (data.get(2 + 2 * i), data.get(3 + 2 * i)) {
+            (Some(0x02), Some(&v)) if v < 0x18 => { sub = Some(v); break; }
+            (Some(k), Some(v)) if *k < 0x18 && *v < 0x18 => continue,
+            _ => break,
+        }
+    }
+    let Some(sub) = sub else { return name.into() };
+    let sub = match sub {
+        0x01 => "getPINRetries",
+        0x02 => "getKeyAgreement",
+        0x03 => "setPIN",
+        0x04 => "changePIN",
+        0x05 => "getPINToken",
+        0x06 => "getPinUvAuthTokenUsingUvWithPermissions",
+        0x07 => "getUVRetries",
+        0x09 => "getPinUvAuthTokenUsingPinWithPermissions",
+        other => return format!("clientPin/0x{other:02x}"),
+    };
+    format!("clientPin/{sub}")
 }
 
 fn main() {
