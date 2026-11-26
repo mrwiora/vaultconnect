@@ -7,4 +7,3 @@ node_modules/
 *.crx
 *.pem
 tests/softkey/target/
-tests/softkey/.cargo/config.toml

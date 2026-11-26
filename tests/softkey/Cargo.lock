@@ -689,6 +689,7 @@ dependencies = [
 [[package]]
 name = "soft-fido2"
 version = "0.19.0"
+source = "git+https://github.com/pando85/soft-fido2?rev=53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d#53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d"
 dependencies = [
  "aes",
  "cbc",
@@ -713,6 +714,7 @@ dependencies = [
 [[package]]
 name = "soft-fido2-crypto"
 version = "0.19.0"
+source = "git+https://github.com/pando85/soft-fido2?rev=53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d#53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d"
 dependencies = [
  "aes",
  "cbc",
@@ -730,6 +732,7 @@ dependencies = [
 [[package]]
 name = "soft-fido2-ctap"
 version = "0.19.0"
+source = "git+https://github.com/pando85/soft-fido2?rev=53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d#53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d"
 dependencies = [
  "cbor4ii",
  "rand",
@@ -747,6 +750,7 @@ dependencies = [
 [[package]]
 name = "soft-fido2-transport"
 version = "0.19.0"
+source = "git+https://github.com/pando85/soft-fido2?rev=53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d#53e6e1c5eb664883acf0ba35da9f0ccd7bc4146d"
 dependencies = [
  "hex",
  "hidapi",

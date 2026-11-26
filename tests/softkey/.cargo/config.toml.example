@@ -1,7 +1,0 @@
-# Until the soft-fido2 fixes (hmac-secret for wrapped credentials, separate secrets with / without UV) are
-# released: copy to config.toml (gitignored) and point the paths at a soft-fido2 checkout that has them.
-[patch."https://github.com/pando85/soft-fido2"]
-soft-fido2 = { path = "../../../soft-fido2-worktrees/combined/soft-fido2" }
-soft-fido2-ctap = { path = "../../../soft-fido2-worktrees/combined/soft-fido2-ctap" }
-soft-fido2-crypto = { path = "../../../soft-fido2-worktrees/combined/soft-fido2-crypto" }
-soft-fido2-transport = { path = "../../../soft-fido2-worktrees/combined/soft-fido2-transport" }
