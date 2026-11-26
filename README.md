@@ -210,6 +210,48 @@ No timings were measured, so the figures describe how much code is loaded, not r
 - Items flagged "master password re-prompt" (set in the web vault) require the master password or a security key
   for every action: viewing, copying a password or code, filling and passkey sign-in.
 
+### Login and unlock
+
+A security key plays two different roles, and the browser treats them differently:
+
+| | **Login** (first time, or after logging out) | **Unlock** (account logged in, vault locked) |
+|---|---|---|
+| Server involved | yes | no |
+| What decrypts the vault key | the master password (KDF → master key) | a secret from the security key (WebAuthn PRF) — or the master password |
+| What the security key does | proves possession: **signs** the server's challenge (second factor) | **gives a secret** (hmac-secret) that decrypts the locally stored vault key |
+| Key's PIN | not needed: a touch is enough (the server does not require user verification) | always needed: browsers return a PRF secret only after user verification |
+
+```mermaid
+sequenceDiagram
+  participant V as VaultConnect
+  participant S as Vaultwarden
+  participant K as Security key
+  rect rgba(128,128,128,0.08)
+  Note over V,K: Login: master password + security key as second factor
+  V->>V: master password → KDF → master key → password hash
+  V->>S: token request (email, password hash)
+  S-->>V: second factor required (WebAuthn challenge)
+  V->>K: get assertion for the challenge
+  K-->>V: signature (touch)
+  V->>S: token request + signature
+  S-->>V: tokens + vault key, encrypted for the master key
+  V->>V: vault key = decrypt with the stretched master key
+  end
+  rect rgba(128,128,128,0.08)
+  Note over V,K: Unlock with a security key (no server)
+  V->>K: get assertion with PRF (salt), user verification required
+  K-->>V: PRF secret (after the PIN)
+  V->>V: wrapping key = HKDF(PRF secret) → decrypt the stored vault key
+  end
+```
+
+Why the PIN cannot be skipped for unlocking: a signature cannot replace the secret (ECDSA signatures are
+randomised and cover a counter and per-request data, so they never decrypt anything), and Chrome and Firefox
+pass the PRF request on to the key only with user verification. Without it they leave the request out (checked
+against a software key with `tests/softkey/`): a touch alone would let anyone with the key and a copy of the
+browser profile decrypt the vault. The Android app talks to the key directly and can offer unlocking with a touch
+(see VaultConnect Mobile).
+
 ## Development
 
 Plain HTML, CSS and ES modules on the browser's own APIs: no framework, no bundler, no npm packages. The only
