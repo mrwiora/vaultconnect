@@ -198,42 +198,6 @@ try {
     await sleep(800);
   }
 
-  // A key registered without PIN (after the warning): unlocks with a touch, also when the key cannot check a PIN.
-  {
-    for (const k of (await msg('keyUnlockList')).data ?? []) await msg('keyRemove', { id: k.id });
-    await cdp('WebAuthn.removeVirtualAuthenticator', { authenticatorId }, page.sessionId).catch(() => {});
-    const { authenticatorId: tapKey } = await cdp('WebAuthn.addVirtualAuthenticator', { options: {
-      protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true } }, page.sessionId);
-    await cdp('Page.navigate', { url: `chrome-extension://${extId}/src/keyadd/keyadd.html` }, page.sessionId);
-    await waitFor(page, `!document.getElementById('p-register').hidden`);
-    check('no PIN: PIN required by default', await evalIn(page, `document.getElementById('require-pin').checked && document.getElementById('no-pin-warning').hidden`));
-    await evalIn(page, `(() => { const c = document.getElementById('require-pin'); c.checked = false; c.dispatchEvent(new Event('change')); })()`);
-    check('no PIN: warning shown, registering needs the confirmation',
-      await evalIn(page, `!document.getElementById('no-pin-warning').hidden && document.getElementById('register-btn').disabled`));
-    await evalIn(page, `(() => { const c = document.getElementById('no-pin-ok'); c.checked = true; c.dispatchEvent(new Event('change')); })()`);
-    let o = await register('Tap key');
-    check('no PIN: secret read in the second step', o === 'activate', o);
-    await evalIn(page, `(document.getElementById('activate-btn').click(), true)`);
-    o = await waitFor(page, `(!document.getElementById('p-done').hidden && 'done') || (document.getElementById('err').textContent && 'error: ' + document.getElementById('err').textContent)`, 20000);
-    const opts = (await msg('keyUnlockOptions')).data ?? [];
-    if (o === 'done') {
-      // A browser that gives the PRF secret without user verification: a touch unlocks.
-      check('no PIN: stored as such', opts.length === 1 && opts[0].noPin === true, JSON.stringify(opts.map((x) => x.noPin)));
-      await msg('lock');
-      await cdp('WebAuthn.setUserVerified', { authenticatorId: tapKey, isUserVerified: false }, page.sessionId);
-      await cdp('Page.navigate', { url: `chrome-extension://${extId}/src/popup/popup.html` }, page.sessionId);
-      await waitFor(page, `!document.getElementById('unlock-key').hidden`);
-      await evalIn(page, `(document.getElementById('unlock-key').click(), true)`);
-      const tapped = await waitFor(page, `!document.getElementById('v-list').hidden || document.getElementById('unlock-err').textContent`, 20000);
-      check('no PIN: a touch unlocks (the key checks no PIN)', (await msg('status')).data.unlocked, String(tapped));
-    } else {
-      // Chromium's virtual authenticator refuses PRF without user verification: said plainly, nothing stored.
-      check('no PIN refused by the browser: explained, nothing stored', /without its PIN/.test(o ?? '') && opts.length === 0, o);
-    }
-    await cdp('WebAuthn.removeVirtualAuthenticator', { authenticatorId: tapKey }, page.sessionId).catch(() => {});
-  }
-
   const log = JSON.stringify((await msg('debugLog')).data);
   check('debug log: registration and unlock recorded', log.includes('security key registered') && log.includes('unlocked with security key'));
   await msg('logout');

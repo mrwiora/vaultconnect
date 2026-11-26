@@ -309,7 +309,7 @@ async function renderKeys(unlocked, configured = true) {
     name.textContent = k.name;
     const sub = document.createElement('span');
     sub.className = 'key-sub';
-    sub.textContent = t('keyAdded', new Date(k.created).toLocaleDateString()) + (k.noPin ? ` · ${t('keyWithoutPin')}` : '');
+    sub.textContent = t('keyAdded', new Date(k.created).toLocaleDateString());
     text.append(name, sub);
     const rm = document.createElement('button');
     rm.type = 'button';

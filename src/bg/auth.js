@@ -245,11 +245,11 @@ const MAX_UNLOCK_KEYS = 5;
 const keyRpId = (account) => (IS_FIREFOX ? new URL(account.server).hostname : null);
 
 export async function keyUnlockOptions() {
-  return (await getKeyUnlock()).map((k) => ({ id: k.id, salt: k.salt, rpId: k.rpId ?? null, noPin: k.noPin === true }));
+  return (await getKeyUnlock()).map((k) => ({ id: k.id, salt: k.salt, rpId: k.rpId ?? null }));
 }
 
 export async function keyUnlockList() {
-  return (await getKeyUnlock()).map((k) => ({ id: k.id, name: k.name, created: k.created, noPin: k.noPin === true }));
+  return (await getKeyUnlock()).map((k) => ({ id: k.id, name: k.name, created: k.created }));
 }
 
 export async function keyEnrollBegin() {
@@ -263,11 +263,7 @@ export async function keyEnrollBegin() {
   };
 }
 
-/**
- * Store a registered key. `noPin`: unlocks with a tap, without the key's PIN (chosen by the user after a warning:
- * whoever has the key and a copy of the browser profile can then unlock).
- */
-export async function keyEnrollFinish({ credentialId, salt, prf, name, noPin = false }) {
+export async function keyEnrollFinish({ credentialId, salt, prf, name }) {
   const account = await getAccount();
   const id = fromB64u(credentialId), saltBytes = fromB64u(salt);
   if (!id.length || id.length > 1023 || saltBytes.length !== 32) throw new Error('Invalid key data');
@@ -277,12 +273,11 @@ export async function keyEnrollFinish({ credentialId, salt, prf, name, noPin = f
     id: credentialId, salt, wrapped: await wrapWithKey(state.ring.userKey, wrapKey),
     name: String(name ?? '').trim().slice(0, 64) || 'Security key', created: new Date().toISOString(),
     ...(rpId ? { rpId } : {}),
-    ...(noPin === true ? { noPin: true } : {}),
   };
   const keys = (await getKeyUnlock()).filter((k) => k.id !== credentialId);
   if (keys.length >= MAX_UNLOCK_KEYS) throw new Error(`At most ${MAX_UNLOCK_KEYS} security keys`);
   await setKeyUnlock([...keys, entry]);
-  dlog('lock', 'security key registered for unlock', { keys: keys.length + 1, pin: noPin === true ? 'not required' : 'required' });
+  dlog('lock', 'security key registered for unlock', { keys: keys.length + 1 });
   return { ok: true };
 }
 
