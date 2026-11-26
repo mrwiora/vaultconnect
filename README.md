@@ -431,12 +431,14 @@ Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNEC
 | `e2e-firefox.mjs` | main flows in Firefox |
 | `e2e-webauthn.mjs`, `e2e-webauthn-firefox.mjs` | two-step login with a security key (virtual key; Firefox also with the login window losing focus) |
 | `e2e-keyunlock.mjs`, `e2e-keyunlock-firefox.mjs` | registering a security key and unlocking with it (Firefox: virtual key over Marionette, built-in, no geckodriver) |
+| `e2e-softkey.mjs`, `e2e-softkey-firefox.mjs` | registering a security key and unlocking with it through the browser's own key handling: a software FIDO2 key on USB HID (`softkey/`, soft-fido2) with a PIN typed into the browser's PIN dialog (browser UI on Xvfb, xdotool); also a wrong PIN first. Run one after the other at the end; skipped without `/dev/uhid` access, Xvfb or xdotool |
 | `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
 | `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
 | `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
 | `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
 | `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |
-| `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries |
+| `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries, soft key and Xvfb helpers |
+| `softkey/` | the software security key (Rust, soft-fido2 on Linux UHID); built on first use with `cargo`. Setup once: `/dev/uhid` and the key's `/dev/hidraw*` must be usable by the test user (group `uhid` via a udev rule, or ACLs) |
 
 They create and delete their own items and never write credentials to disk. `e2e-webauthn` (and its Firefox
 twin) adds a temporary security key to the account and removes it again; on a real server it refuses to run if
