@@ -224,6 +224,9 @@
   "saved": {
     "message": "Saved"
   },
+  "draftRestored": {
+    "message": "Your unsaved changes are back. Save or cancel them."
+  },
   "showPassword": {
     "message": "Show / hide password"
   },
@@ -317,14 +320,6 @@
   },
   "customFields": {
     "message": "$N$ custom fields",
-    "placeholders": {
-      "n": {
-        "content": "$1"
-      }
-    }
-  },
-  "passkeysKept": {
-    "message": "$N$ passkeys",
     "placeholders": {
       "n": {
         "content": "$1"
@@ -1155,5 +1150,39 @@
         "content": "$1"
       }
     }
+  },
+  "passkeysTitle": {
+    "message": "Passkeys"
+  },
+  "passkeyRemove": {
+    "message": "Remove passkey"
+  },
+  "passkeyUndo": {
+    "message": "Keep passkey"
+  },
+  "passkeyCreated": {
+    "message": "Created $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyCreatedUnknown": {
+    "message": "Creation date unknown"
+  },
+  "passkeyCounter": {
+    "message": "counter $N$",
+    "placeholders": {
+      "n": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyDiscoverable": {
+    "message": "discoverable"
+  },
+  "passkeyRemoveNote": {
+    "message": "Marked passkeys are deleted with Save. This removes them from the vault only: remove them in the website's account settings as well."
   }
 }

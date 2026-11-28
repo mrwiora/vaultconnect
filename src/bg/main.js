@@ -161,15 +161,49 @@ const handlers = {
     await session.remove('popupIntent');
     return { intent: popupIntent.intent, id: popupIntent.id ?? null, pageUrl: popupIntent.pageUrl, tabId: popupIntent.tabId ?? null };
   },
+  // The popup's unsaved edit: the popup closes whenever it loses focus. Kept in memory (storage.session, like the
+  // unlocked key) until saved, cancelled, the vault locks, or 30 minutes pass; never written to disk.
+  async editDraftSet({ draft }) {
+    const clean = editDraftOf(draft);
+    if (!clean) throw new Error('Invalid draft');
+    await session.set({ editDraft: { ...clean, at: Date.now() } });
+    return { ok: true };
+  },
+  async editDraftGet() {
+    const { editDraft } = await session.get('editDraft');
+    if (!editDraft) return null;
+    if (Date.now() - editDraft.at > EDIT_DRAFT_MS) { await session.remove('editDraft'); return null; }
+    return editDraft;
+  },
+  async editDraftClear() { await session.remove('editDraft'); return { ok: true }; },
   debugLog: getDebugLog,
   async debugClear() { await clearDebugLog(); return { ok: true }; },
 };
 // Read-only queries the pages repeat on every refresh: logging them would push real events out of the
 // 500-entry debug log. Actions (login, sync, save, lock, …) and their errors are always logged.
-const QUIET = new Set(['debugLog', 'status', 'takeIntent', 'connection', 'stats', 'getSettings', 'keyUnlockList', 'pendingLogin', 'pageLog', 'pendingSecondFactor',
+const QUIET = new Set(['editDraftSet', 'editDraftGet', 'editDraftClear', 'debugLog', 'status', 'takeIntent', 'connection', 'stats', 'getSettings', 'keyUnlockList', 'pendingLogin', 'pageLog', 'pendingSecondFactor',
   'keyUnlockOptions', 'structure']);
-const NEEDS_UNLOCK = new Set([...PASSKEY_NEEDS_UNLOCK, 'keyEnrollBegin', 'keyEnrollFinish', 'repromptConfirm', 'list', 'item', 'save', 'remove', 'addDefaults', 'secret', 'fill', 'sync', 'structure', 'pendingDraft', 'pendingUpdate',
+const NEEDS_UNLOCK = new Set([...PASSKEY_NEEDS_UNLOCK, 'editDraftSet', 'editDraftGet', 'keyEnrollBegin', 'keyEnrollFinish', 'repromptConfirm', 'list', 'item', 'save', 'remove', 'addDefaults', 'secret', 'fill', 'sync', 'structure', 'pendingDraft', 'pendingUpdate',
   'moveToFolder', 'toCollection', 'toPersonal', 'removeFromCollection', 'folderCreate', 'folderRename', 'folderDelete']);
+
+const EDIT_DRAFT_MS = 30 * 60_000;
+const str = (v, max = 65_536) => (typeof v === 'string' ? v.slice(0, max) : '');
+/** A draft as the popup sends it, reduced to the fields of the edit form (anything else is dropped). */
+function editDraftOf(d) {
+  if (!d || typeof d !== 'object' || typeof d.item !== 'object' || !d.item) return null;
+  const i = d.item;
+  const uris = (Array.isArray(i.uris) ? i.uris : []).slice(0, 50)
+    .map((u) => ({ uri: str(u?.uri, 4096), match: Number.isInteger(u?.match) ? u.match : null }));
+  const p = d.placement ?? {};
+  return {
+    id: typeof d.id === 'string' ? d.id : null,
+    item: { name: str(i.name, 1024), username: str(i.username, 1024), password: str(i.password, 4096), totp: str(i.totp, 4096),
+      notes: str(i.notes), uris, favorite: i.favorite === true },
+    placement: { organizationId: typeof p.organizationId === 'string' ? p.organizationId : null,
+      collectionIds: (Array.isArray(p.collectionIds) ? p.collectionIds : []).filter((x) => typeof x === 'string').slice(0, 100) },
+    fromPending: typeof d.fromPending === 'string' ? d.fromPending : false,
+  };
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === 'offscreen' || msg?.type === 'vaultChanged') return false;

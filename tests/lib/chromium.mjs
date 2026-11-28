@@ -4,18 +4,20 @@ import { join } from 'node:path';
 import { sleep } from './common.mjs';
 
 /**
- * @param {{ ext: string, profile: string, binary?: string }} o  profile: user-data-dir (reuse it to "restart")
+ * @param {{ ext: string, profile: string, binary?: string, display?: string }} o  profile: user-data-dir (reuse it to
+ *   "restart"); display: an X display (e.g. Xvfb ':99') to run with the browser UI instead of headless, for
+ *   native dialogs such as the security key PIN prompt
  * @returns helpers: cdp(method, params, sessionId), attach(targetId), open(url), evalIn(s, expr),
  *          waitFor(s, expr, ms), targets(), extId, events (CDP events), close()
  */
-export async function launchChromium({ ext, profile, binary = process.argv[2] ?? 'chromium' }) {
+export async function launchChromium({ ext, profile, binary = process.argv[2] ?? 'chromium', display = null }) {
   const proc = spawn(binary, [
-    '--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
+    ...(display ? [] : ['--headless=new']), '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
     `--user-data-dir=${profile}`, `--load-extension=${ext}`, `--disable-extensions-except=${ext}`,
     // the local test server's certificate counts as valid (WebAuthn is refused on certificate errors)
     ...(process.env.VAULTCONNECT_TEST_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.VAULTCONNECT_TEST_SPKI}`] : []),
     'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TMPDIR: '/tmp' } }); // short path for Chromium's socket
+  ], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TMPDIR: '/tmp', ...(display ? { DISPLAY: display } : {}) } }); // short path for Chromium's socket
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
     proc.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) resolve(m[1]); });

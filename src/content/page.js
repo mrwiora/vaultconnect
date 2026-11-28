@@ -52,27 +52,46 @@
   }
 
   // ---------- field classification ----------
-  const TEXTLIKE = new Set(['text', 'email', 'tel', '']);
-  const USER_HINT = /user|email|e-mail|login|account|ident|benutzer|anmelde/i;
+  // Field classification, first match wins (the same rules as the Android app's FormParser): a one-time code
+  // field is recognised before anything else, so it is never taken for the username ("login_otp" is a code field).
+  const OTP_WORDS = /(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|one[-_ ]?time|onetime|verification[-_ ]?code|auth(entication)?[-_ ]?code|authenticator|security[-_ ]?code|sms[-_ ]?code|two[-_ ]?factor|bestätigungscode|sicherheitscode|einmal/;
+  const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
+  const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
+  const USER_WORDS = /user|e-?mail|(^|[^a-z])mail([^a-z]|$)|login|account|ident|benutzer|anmelde|kennung/;
+  /** 'otp' | 'password' | 'username' | 'text' | null (not a field VaultConnect fills). */
+  const classify = (el) => {
+    const type = (el.getAttribute('type') ?? '').toLowerCase();
+    const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
+    const words = `${el.name} ${el.id} ${el.placeholder ?? ''} ${el.getAttribute('aria-label') ?? ''}`.toLowerCase();
+    const numeric = type === 'number' || type === 'tel' || (el.getAttribute('inputmode') ?? '').toLowerCase() === 'numeric';
+    const maxLen = el.maxLength > 0 ? el.maxLength : 0;
+    if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
+    if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
+    if (type === 'password') return 'password';
+    if (!['text', 'email', 'tel', ''].includes(type)) return null;
+    // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
+    if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
+    return 'text';
+  };
   const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
   const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
   const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
   const scopeOf = (el) => el.form ?? el.closest('form') ?? document;
-  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter(usable);
+  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && classify(el) === 'password');
 
   function kindOf(el) {
     if (!usable(el)) return null;
-    if (el.type === 'password') {
+    const k = classify(el);
+    if (k === 'password') {
       const ac = (el.autocomplete || '').toLowerCase();
       if (ac === 'current-password') return 'login';
       if (ac === 'new-password' || NEW_HINT.test(hintText(el)) || pwFields(scopeOf(el)).length >= 2) return 'new';
       return 'login';
     }
-    if (!TEXTLIKE.has((el.getAttribute('type') ?? '').toLowerCase()) && el.type !== 'text') return null;
-    const ac = (el.autocomplete || '').toLowerCase();
-    if (ac.includes('username') || (ac.includes('email') && pwFields(scopeOf(el)).length)) return 'login';
-    if (USER_HINT.test(hintText(el)) && (pwFields(scopeOf(el)).length || ac.includes('email'))) return 'login';
-    return null;
+    // A username or email field, also alone (the first step of multi-step logins); a one-time code field gets the
+    // login's current code.
+    if (k === 'otp') return 'otp';
+    return k === 'username' ? 'login' : null;
   }
 
   // ---------- clickjacking protection ----------
@@ -249,7 +268,9 @@
     if (data.locked) {
       const m = document.createElement('div'); m.className = 'msg'; m.textContent = 'VaultConnect is locked'; menu.append(m);
     }
-    for (const it of data.items) menu.append(entry('', it.name || '(no name)', it.username || '', () => fillWith(it.id)));
+    for (const it of data.items) {
+      menu.append(entry('', it.name || '(no name)', kind === 'otp' ? 'one-time code' : it.username || '', () => fillWith(it.id)));
+    }
     menu.append(Object.assign(document.createElement('div'), { className: 'sep' }));
     const foot = document.createElement('div');
     foot.className = 'foot';
@@ -349,7 +370,7 @@
     let user = null;
     for (let i = inputs.indexOf(pws[0]) - 1; i >= 0; i--) {
       const el = inputs[i];
-      if (el.type !== 'password' && TEXTLIKE.has((el.getAttribute('type') ?? '').toLowerCase()) && el.value) { user = el.value; break; }
+      if ((classify(el) === 'username' || classify(el) === 'text') && el.value) { user = el.value; break; }
     }
     lastSent = { pw: pw.value, at: Date.now() };
     ask('page:submit', { username: user, password: pw.value });

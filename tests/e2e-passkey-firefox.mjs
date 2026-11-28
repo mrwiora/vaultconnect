@@ -191,6 +191,46 @@ try {
   }
   const g3 = await outcome(20000);
   check('re-prompt item: confirmed, then signed in', !!g3?.ok, g3?.err ?? '');
+
+  // Popup: the item's passkeys with details; a marked one is deleted with Save, the other stays.
+  {
+    const item = (await findTestItems()).find((x) => x.name === RP_NAME);
+    const sync = await other.api.sync();
+    const ring = new KeyRing(other.userKey);
+    await ring.loadFromSync(sync);
+    const c = sync.ciphers.find((x) => x.id === item.c.id);
+    const e = await indexEntry(c, ring), sec = await loginSecrets(c, ring);
+    const req = await encryptLoginUpdate(c, { name: e.name, username: sec.username, password: sec.password, totp: sec.totp,
+      notes: sec.notes, uris: e.uris, folderId: e.folderId, favorite: e.favorite, passkey: { credentialId: crypto.randomUUID(),
+        keyType: 'public-key', keyAlgorithm: 'ECDSA', keyCurve: 'P-256', keyValue: 'unused', rpId: 'localhost', rpName: RP_NAME,
+        userHandle: b64u(Buffer.from('second')), userName: 'second@example.test', userDisplayName: 'Second', counter: 0,
+        discoverable: 'true', creationDate: '2026-03-03T14:05:00.000Z' } }, ring, { userId: other.userId });
+    await other.api.updateCipher(c.id, { ...req, reprompt: 1 });
+    await msg('sync');
+    const base = await evalIn(opts, 'location.origin');
+    const { context: pop } = await bidi('browsingContext.create', { type: 'tab' });
+    await bidi('browsingContext.navigate', { context: pop, url: `${base}/src/popup/popup.html`, wait: 'complete' });
+    await waitFor(pop, `!!document.querySelector('#items li[data-id="${item.c.id}"]')`, 10000);
+    await evalIn(pop, `(document.querySelector('#items li[data-id="${item.c.id}"] .a-edit').click(), true)`);
+    await waitFor(pop, `document.querySelector('dialog.reprompt')?.open === true || !document.getElementById('v-item').hidden`, 5000);
+    if (await evalIn(pop, `document.querySelector('dialog.reprompt')?.open === true`)) {
+      await evalIn(pop, `(document.querySelector('dialog.reprompt input').value = ${JSON.stringify(password)}, document.querySelector('dialog.reprompt form').requestSubmit(), true)`);
+    }
+    await waitFor(pop, `!document.getElementById('v-item').hidden && document.querySelectorAll('#f-pk-list li').length > 0`, 8000);
+    const rows = await evalIn(pop, `[...document.querySelectorAll('#f-pk-list li')].map((li) => ({ name: li.querySelector('.pk-name').textContent,
+      meta: li.querySelector('.pk-meta').textContent, canRemove: !li.querySelector('button').hidden }))`);
+    check('popup: both passkeys listed with account and details', rows?.length === 2 && rows.some((r) => r.name === 'bob@example.test')
+      && rows.some((r) => r.name === 'second@example.test') && rows.every((r) => /^Created .*localhost · ECDSA P-256/.test(r.meta) && r.canRemove), JSON.stringify(rows));
+    await evalIn(pop, `([...document.querySelectorAll('#f-pk-list li')].find((li) => li.querySelector('.pk-name').textContent === 'bob@example.test').querySelector('button').click(), true)`);
+    check('popup: marked passkey struck through, note shown', await evalIn(pop,
+      `document.querySelectorAll('#f-pk-list li.removed').length === 1 && !document.getElementById('f-pk-note').hidden`));
+    await evalIn(pop, `(document.getElementById('f-save').click(), true)`);
+    await waitFor(pop, `!document.getElementById('v-list').hidden`, 10000);
+    const left = (await findTestItems()).find((x) => x.name === RP_NAME)?.passkeys ?? [];
+    check('popup: after Save only the other passkey is stored', left.length === 1 && left[0].userName === 'second@example.test', JSON.stringify(left.map((x) => x.userName)));
+    await start(`navigator.credentials.get({ publicKey: { challenge: ${bytesJs(challenge())}, rpId: 'localhost', allowCredentials: [{ type: 'public-key', id: ${bytesJs(cred.id)} }] } })`);
+    check('removed passkey: VaultConnect no longer offers it (no window)', !(await passkeyWindow(2000)));
+  }
 } catch (e) {
   check('no exception', false, e.stack);
 } finally {

@@ -18,7 +18,10 @@ import { startServer, createAccount } from './lib/local-server.mjs';
 import { localEnv, LOCAL_ENV } from './lib/common.mjs';
 
 // Longest first, so the parallel run ends early.
-const ALL = ['chromium', 'firefox', 'startup', 'keyunlock-firefox', 'webauthn', 'webauthn-firefox', 'passkey', 'passkey-firefox', 'keyunlock', 'reprompt', 'reprompt-firefox', 'passwords-firefox', 'organize', 'organize-firefox'];
+// Suites with the software security key (tests/softkey) run one after the other at the end: browsers use every key
+// they see, so two at once would answer each other's requests. They skip themselves where the key cannot run.
+const EXCLUSIVE = ['softkey', 'softkey-firefox'];
+const ALL = ['chromium', 'firefox', 'startup', 'keyunlock-firefox', 'webauthn', 'webauthn-firefox', 'passkey', 'passkey-firefox', 'keyunlock', 'reprompt', 'reprompt-firefox', 'passwords-firefox', 'organize', 'organize-firefox', ...EXCLUSIVE];
 const args = process.argv.slice(2);
 const remote = args.includes('--remote');
 const jobs = Math.max(1, Number(args.find((a) => a.startsWith('--jobs='))?.split('=')[1] ?? 4));
@@ -54,11 +57,12 @@ async function runSuite(name, env, label = '') {
   const started = Date.now();
   const { code, out } = await exec(join(root, `tests/e2e-${name}.mjs`), join(logs, `${name}.log`), env, SUITE_TIMEOUT_S);
   const fails = out.split('\n').filter((l) => l.startsWith('FAIL'));
+  const skipped = /^skipped: /.test(out.trim().split('\n').at(-1) ?? '');
   const waits = (out.match(/server rate limit on/g) ?? []).length;
   const ok = code === 0 && fails.length === 0;
-  results.push({ name, ok });
+  results.push({ name, ok, skipped });
   const time = `${Math.round((Date.now() - started) / 1000)} s${waits ? `, ${waits} rate-limit wait(s)` : ''}`;
-  console.log(`${label}${name.padEnd(18)} ${ok ? 'ok  ' : 'FAIL'}  ${out.trim().split('\n').at(-1)}  (${time})`);
+  console.log(`${label}${name.padEnd(18)} ${skipped ? 'skip' : ok ? 'ok  ' : 'FAIL'}  ${out.trim().split('\n').at(-1)}  (${time})`);
   for (const f of fails.slice(0, 5)) console.log(`    ${f.slice(0, 180)}`);
 }
 
@@ -74,20 +78,22 @@ if (remote) {
   const stop = () => server?.stop();
   process.once('SIGINT', async () => { await stop(); process.exit(130); });
   try {
-    const queue = ALL.filter(wanted);
-    const worker = async () => {
-      for (let name; (name = queue.shift());) {
-        const acc = await createAccount(server.url, `${name}-${Date.now()}@example.test`);
-        await runSuite(name, { ...process.env, ...server.env, VAULTCONNECT_SERVER: acc.server, VAULTCONNECT_EMAIL: acc.email, VAULTCONNECT_PASSWORD: acc.password });
-      }
+    const queue = ALL.filter(wanted).filter((s) => !EXCLUSIVE.includes(s));
+    const run = async (name) => {
+      const acc = await createAccount(server.url, `${name}-${Date.now()}@example.test`);
+      await runSuite(name, { ...process.env, ...server.env, VAULTCONNECT_SERVER: acc.server, VAULTCONNECT_EMAIL: acc.email, VAULTCONNECT_PASSWORD: acc.password });
     };
+    const worker = async () => { for (let name; (name = queue.shift());) await run(name); };
     await Promise.all(Array.from({ length: jobs }, worker));
+    for (const name of EXCLUSIVE.filter(wanted)) await run(name);
   } finally {
     await stop();
   }
 }
 const failed = results.filter((r) => !r.ok).map((r) => r.name);
+const skippedNames = results.filter((r) => r.skipped).map((r) => r.name);
+const ran = results.length - skippedNames.length;
 const secs = Math.round((Date.now() - t0) / 1000);
-console.log(`\n${results.length - failed.length}/${results.length} suites passed in ${secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`}${failed.length ? ` — failed: ${failed.join(', ')}` : ''}`);
+console.log(`\n${ran - failed.length}/${ran} suites passed in ${secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`}${failed.length ? ` — failed: ${failed.join(', ')}` : ''}${skippedNames.length ? ` (skipped: ${skippedNames.join(', ')})` : ''}`);
 console.log(`Logs: ${logs}`);
 process.exit(failed.length ? 1 : 0);

@@ -2,11 +2,12 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
 import { fillPage } from './fill.js';
+import { dlog, buildVersion } from './debug.js';
 
 const SYNC_STALE_MS = 5 * 60 * 1000;
 
@@ -54,7 +55,7 @@ export async function item({ id }) {
     uris: e.uris, folderId: e.folderId, favorite: e.favorite,
     organizationId: e.organizationId, collectionIds: e.collectionIds,
     readOnly: e.readOnly, hidePasswords: e.hidePasswords,
-    customFields: s.fields.length, passkeys: e.passkeys, attachments: c.attachments?.length ?? 0,
+    customFields: s.fields.length, passkeys: await passkeyInfo(c, state.ring), attachments: c.attachments?.length ?? 0,
   };
 }
 
@@ -76,6 +77,7 @@ function cleanItem(raw) {
     totp: str(raw.totp).trim() || null,
     notes: str(raw.notes).trim() || null,
     uris, folderId, favorite: !!raw.favorite,
+    removePasskeys: (Array.isArray(raw.removePasskeys) ? raw.removePasskeys : []).filter((v) => typeof v === 'string' && v).slice(0, 100),
   };
 }
 
@@ -198,14 +200,28 @@ export async function fill({ id, confirmed = false, grant, tabId = null }) {
 export async function fillInto({ tabId, frameId, origin, id }) {
   const { c } = entry(id);
   const s = await loginSecrets(c, state.ring);
+  // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
+  const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,
-    args: [origin, s.username, c.viewPassword === false ? null : s.password],
+    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp],
   });
   const r = res?.result ?? {};
+  // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.
+  const filled = [r.user && 'username field', r.password && 'password field', r.otp && 'code field'].filter(Boolean);
+  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.otp && 'code field'].filter(Boolean);
+  // What the login lacks for the fields the page has (no values: only which parts are empty).
+  const missing = [r.found?.user && !s.username && 'username', r.found?.password && !s.password && 'password',
+    r.found?.otp && !s.totp && 'TOTP secret'].filter(Boolean);
+  dlog('page', 'fill', { version: buildVersion(), host: new URL(origin).host, frameId, filled: filled.join(', ') || 'none',
+    found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
+    ...(r.seen ? { fields: r.seen, iframes: r.frames, topFrame: r.top } : {}), ...(res?.result === undefined ? { injected: 'no result' } : {}) });
   if (r.error) throw new Error(r.error);
-  if (!r.user && !r.password) throw new Error('No login fields found on this page');
+  if (!r.user && !r.password && !r.otp) {
+    if (missing.length) throw new Error(`This login has no ${missing.join(' or ')} for the fields on this page`);
+    throw new Error('No login fields found on this page');
+  }
   return { ok: true, ...r };
 }
 

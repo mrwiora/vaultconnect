@@ -89,6 +89,10 @@ tests).
 
 ## Project specifics
 
+- **Every feature in both worlds.** A requested feature is built for the browser extension (Chrome and Firefox;
+  Safari best effort, as far as it is supported) and for the mobile apps (currently Android; iOS later), unless
+  the user limits it explicitly. Repositories: `vaultconnect` (extension) and `vaultconnect-mobile` (apps). Plan
+  both parts together in `../PLAN.md` (the folder containing both repositories); a feature is done when it works and is tested in both.
 - **Chrome and Firefox, always both.** Every feature must work in Chromium-based browsers and in Firefox, from
   the same sources (one `manifest.json`, the project folder loads in both). A change is only done when it works
   in both browsers; the end-to-end suites cover both (`node tests/run-e2e.mjs`). Where the browsers differ,

@@ -80,7 +80,7 @@ async function init() {
   }
   await loadList();
   if (st.v2) status(t('v2Warning'), true);
-  await runIntent();
+  if (!(await runIntent())) await restoreDraft();
 }
 
 /** This page is a tab of a normal browser window (not the toolbar popup, not a popup-type window). */
@@ -418,6 +418,50 @@ function uriRow(value = '', match = null) {
   return div;
 }
 
+// ---------- passkeys of the item: details; marked ones are deleted with Save ----------
+
+let passkeysMarked = new Set();
+
+function passkeyMeta(p) {
+  const created = p.creationDate && !Number.isNaN(Date.parse(p.creationDate))
+    ? t('passkeyCreated', new Date(p.creationDate).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))
+    : t('passkeyCreatedUnknown');
+  return [created, p.rpId, [p.keyAlgorithm, p.keyCurve].filter(Boolean).join(' '),
+    p.counter ? t('passkeyCounter', p.counter) : '', p.discoverable ? t('passkeyDiscoverable') : ''].filter(Boolean).join(' · ');
+}
+
+function renderPasskeys(list, readOnly, marked = []) {
+  passkeysMarked = new Set(marked.filter((id) => list.some((p) => p.credentialId === id)));
+  $('f-passkeys').hidden = !list.length;
+  const note = () => { $('f-pk-note').hidden = !passkeysMarked.size; };
+  $('f-pk-list').replaceChildren(...list.map((p) => {
+    const li = $('pk-row').content.firstElementChild.cloneNode(true);
+    applyI18n(li);
+    applyIcons(li);
+    li.dataset.id = p.credentialId;
+    li.querySelector('.pk-name').textContent = p.userName || p.userDisplayName || p.rpName || p.rpId || '';
+    li.querySelector('.pk-meta').textContent = passkeyMeta(p);
+    const btn = li.querySelector('button');
+    const paint = () => {
+      const on = passkeysMarked.has(p.credentialId);
+      li.classList.toggle('removed', on);
+      btn.dataset.icon = on ? 'back' : 'trash';
+      btn.title = t(on ? 'passkeyUndo' : 'passkeyRemove');
+      btn.setAttribute('aria-label', btn.title);
+      applyIcons(li);
+    };
+    btn.hidden = readOnly;
+    btn.onclick = () => {
+      if (passkeysMarked.has(p.credentialId)) passkeysMarked.delete(p.credentialId); else passkeysMarked.add(p.credentialId);
+      paint();
+      note();
+    };
+    paint();
+    return li;
+  }));
+  note();
+}
+
 /** One line: folder, collections, owner (changed in the settings' Organize tab). */
 function whereText(d) {
   const org = struct.orgs.find((o) => o.id === d.organizationId);
@@ -461,9 +505,9 @@ async function openItem(id, draft = null) {
   placement = { organizationId: d.organizationId ?? null, collectionIds: d.collectionIds ?? [] };
   $('f-where').textContent = whereText(d);
 
+  renderPasskeys(d.passkeys ?? [], ro);
   const extra = [];
   if (d.customFields) extra.push(t('customFields', d.customFields));
-  if (d.passkeys) extra.push(t('passkeysKept', d.passkeys));
   if (d.attachments) extra.push(t('attachmentsKept', d.attachments));
   $('f-extra').hidden = !extra.length;
   $('f-extra').textContent = extra.length ? t('extraKept', extra.join(', ')) : '';
@@ -473,6 +517,7 @@ async function openItem(id, draft = null) {
   }
   $('f-save').hidden = ro;
   $('f-delete').hidden = !id || ro;
+  itemReadOnly = ro;
   show('v-item');
   status('');
   (id || draft ? $('f-name') : d.name ? $('f-user') : $('f-name')).focus();
@@ -484,7 +529,7 @@ $('f-organize').onclick = async () => {
 };
 
 $('add').onclick = () => openItem(null);
-const backToList = () => { editing = null; loadList(); };
+const backToList = () => { editing = null; dropDraft(); loadList(); };
 $('item-back').onclick = backToList;
 $('f-cancel').onclick = backToList;
 $('f-add-uri').onclick = () => { const r = uriRow(); $('f-uris').append(r); r.querySelector('input').focus(); };
@@ -494,12 +539,9 @@ let genOptions = normalizeGenerator();
 send('getSettings').then((s) => { genOptions = normalizeGenerator(s.generator); }, () => {});
 $('f-gen').onclick = () => { $('f-pw').value = generatePassword(genOptions); $('f-pw').type = 'text'; };
 
-$('v-item').onsubmit = async (ev) => {
-  ev.preventDefault();
-  const btn = $('f-save');
-  btn.disabled = true;
-  $('f-err').textContent = '';
-  const item = {
+/** The edit form's content. */
+function formItem() {
+  return {
     name: $('f-name').value,
     username: $('f-user').value,
     password: $('f-pw').value,
@@ -507,10 +549,64 @@ $('v-item').onsubmit = async (ev) => {
     notes: $('f-notes').value,
     uris: [...$('f-uris').querySelectorAll('.uri')].map((r) => ({ uri: r.querySelector('input').value, match: r.dataset.match === '' ? null : Number(r.dataset.match) })),
     favorite: $('f-fav').checked,
+    removePasskeys: [...passkeysMarked],
+  };
+}
+
+// ---------- unsaved edits survive the popup closing ----------
+// The toolbar popup closes whenever it loses focus (switching to the clipboard, another window, …). Every change in
+// the edit form is kept by the background (in memory only) and brought back the next time the popup opens.
+let itemReadOnly = false, draftTimer = null;
+const editingNow = () => !$('v-item').hidden && !itemReadOnly;
+function keepDraft() {
+  clearTimeout(draftTimer);
+  if (!editingNow()) return;
+  send('editDraftSet', { draft: { id: editing?.id ?? null, item: formItem(), placement, fromPending } }).catch(() => {});
+}
+const keepDraftSoon = () => { clearTimeout(draftTimer); draftTimer = setTimeout(keepDraft, 250); };
+function dropDraft() { clearTimeout(draftTimer); send('editDraftClear').catch(() => {}); }
+$('v-item').addEventListener('input', keepDraftSoon);
+$('v-item').addEventListener('change', keepDraftSoon);
+$('v-item').addEventListener('click', keepDraftSoon); // generate, add / remove a website, match type
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepDraft(); });
+
+/** Opens the edit form with an unsaved draft, if there is one. True if it did. */
+async function restoreDraft() {
+  const d = await send('editDraftGet').catch(() => null);
+  if (!d) return false;
+  if (d.id) {
+    await openItem(d.id); // the stored item first: re-prompt items ask again before their draft is shown
+    if (editing?.id !== d.id || itemReadOnly) { if (!items.some((x) => x.id === d.id)) dropDraft(); return false; }
+    $('f-name').value = d.item.name;
+    $('f-user').value = d.item.username;
+    if (!$('f-pw').disabled) $('f-pw').value = d.item.password;
+    $('f-totp').value = d.item.totp;
+    $('f-notes').value = d.item.notes;
+    $('f-fav').checked = d.item.favorite;
+    renderPasskeys(editing.passkeys ?? [], itemReadOnly, d.item.removePasskeys ?? []);
+    $('f-uris').replaceChildren(...((d.item.uris.length ? d.item.uris : [{ uri: '' }]).map((u) => uriRow(u.uri, u.match))));
+  } else {
+    await openItem(null, d.item);
+    placement = d.placement;
+    $('f-where').textContent = whereText(d.placement);
+  }
+  fromPending = d.fromPending;
+  status(t('draftRestored'));
+  return true;
+}
+
+$('v-item').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const btn = $('f-save');
+  btn.disabled = true;
+  $('f-err').textContent = '';
+  const item = {
+    ...formItem(),
     ...(editing ? {} : placement), // new items only; existing ones keep theirs (background)
   };
   try {
     await send('save', { id: editing?.id ?? null, item });
+    dropDraft();
     if (fromPending && !editing) await send('pendingDismiss', { token: fromPending }).catch(() => {});
     fromPending = false;
     editing = null;
@@ -528,6 +624,7 @@ $('f-delete').onclick = async () => {
   if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = t('confirmDelete'); return; }
   try {
     await send('remove', { id: editing.id });
+    dropDraft();
     editing = null;
     await loadList();
     status(t('deleted'));

@@ -27,7 +27,7 @@ pages unless an on-page feature is explicitly enabled.
 
 | | |
 |---|---|
-| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. |
+| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields). |
 | **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
@@ -97,6 +97,9 @@ dot means live sync is connected.
   free as an *unlisted* add-on (upload the `.xpi` at https://addons.mozilla.org/developers/ → *Submit a New
   Add-on* → *On your own*; change `browser_specific_settings.gecko.id` in `manifest.json` to your own id first), or use Firefox Developer
   Edition / Nightly / ESR with `xpinstall.signatures.required = false`.
+- **Passkeys of a login:** the edit form lists them with account, website, creation date, key type and counter.
+  The remove button marks a passkey; it is deleted with **Save** (only from the vault: remove it in the website's
+  account settings as well).
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
@@ -194,6 +197,9 @@ No timings were measured, so the figures describe how much code is loaded, not r
 
 ## Security
 
+Privacy policy: [PRIVACY.md](PRIVACY.md) — everything is stored on your own device; the only server is the
+Vaultwarden server you choose.
+
 - The master password is never stored. Only server-encrypted data is written to disk; the unlocked vault key is
   held in memory and discarded when the browser closes.
 - Websites cannot access VaultConnect's pages. On-page features are opt-in; filling requires a genuine click on a
@@ -206,6 +212,48 @@ No timings were measured, so the figures describe how much code is loaded, not r
   VaultConnect is locked.
 - Items flagged "master password re-prompt" (set in the web vault) require the master password or a security key
   for every action: viewing, copying a password or code, filling and passkey sign-in.
+
+### Login and unlock
+
+A security key plays two different roles, and the browser treats them differently:
+
+| | **Login** (first time, or after logging out) | **Unlock** (account logged in, vault locked) |
+|---|---|---|
+| Server involved | yes | no |
+| What decrypts the vault key | the master password (KDF → master key) | a secret from the security key (WebAuthn PRF) — or the master password |
+| What the security key does | proves possession: **signs** the server's challenge (second factor) | **gives a secret** (hmac-secret) that decrypts the locally stored vault key |
+| Key's PIN | not needed: a touch is enough (the server does not require user verification) | always needed: browsers return a PRF secret only after user verification |
+
+```mermaid
+sequenceDiagram
+  participant V as VaultConnect
+  participant S as Vaultwarden
+  participant K as Security key
+  rect rgba(128,128,128,0.08)
+  Note over V,K: Login: master password + security key as second factor
+  V->>V: master password → KDF → master key → password hash
+  V->>S: token request (email, password hash)
+  S-->>V: second factor required (WebAuthn challenge)
+  V->>K: get assertion for the challenge
+  K-->>V: signature (touch)
+  V->>S: token request + signature
+  S-->>V: tokens + vault key, encrypted for the master key
+  V->>V: vault key = decrypt with the stretched master key
+  end
+  rect rgba(128,128,128,0.08)
+  Note over V,K: Unlock with a security key (no server)
+  V->>K: get assertion with PRF (salt), user verification required
+  K-->>V: PRF secret (after the PIN)
+  V->>V: wrapping key = HKDF(PRF secret) → decrypt the stored vault key
+  end
+```
+
+Why the PIN cannot be skipped for unlocking: a signature cannot replace the secret (ECDSA signatures are
+randomised and cover a counter and per-request data, so they never decrypt anything), and Chrome and Firefox
+pass the PRF request on to the key only with user verification. Without it they leave the request out (checked
+against a software key with `tests/softkey/`): a touch alone would let anyone with the key and a copy of the
+browser profile decrypt the vault. The Android app talks to the key directly and can offer unlocking with a touch
+(see VaultConnect Mobile).
 
 ## Development
 
@@ -260,7 +308,8 @@ vaultconnect/
 │   ├── ui/              ④ shared CSS, SVG icons, i18n and messaging for the pages
 │   └── offscreen/       Chrome only: clears the clipboard (Firefox does it in the background)
 ├── tests/               unit tests (node --test) and end-to-end tests for Chromium and Firefox
-└── tools/               store packages (build.mjs → dist/*.zip, *.xpi), icon generator
+├── docs/                screenshots with demo data; docs/store/: 1280×800 store images (tools/store-screenshots.mjs)
+└── tools/               store packages (build.mjs → dist/*.zip, *.xpi), store images (store-screenshots.mjs), icon generator
 ```
 
 **① `src/core/`: no extension APIs**
@@ -385,12 +434,14 @@ Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNEC
 | `e2e-firefox.mjs` | main flows in Firefox |
 | `e2e-webauthn.mjs`, `e2e-webauthn-firefox.mjs` | two-step login with a security key (virtual key; Firefox also with the login window losing focus) |
 | `e2e-keyunlock.mjs`, `e2e-keyunlock-firefox.mjs` | registering a security key and unlocking with it (Firefox: virtual key over Marionette, built-in, no geckodriver) |
+| `e2e-softkey.mjs`, `e2e-softkey-firefox.mjs` | registering a security key and unlocking with it through the browser's own key handling: a software FIDO2 key on USB HID (`softkey/`, soft-fido2) with a PIN typed into the browser's PIN dialog (browser UI on Xvfb, xdotool); also a wrong PIN first. Run one after the other at the end; skipped without `/dev/uhid` access, Xvfb or xdotool |
 | `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
 | `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
 | `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
 | `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
 | `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |
-| `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries |
+| `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries, soft key and Xvfb helpers |
+| `softkey/` | the software security key (Rust, soft-fido2 on Linux UHID); built on first use with `cargo`. Setup once: `/dev/uhid` and the key's `/dev/hidraw*` must be usable by the test user (group `uhid` via a udev rule, or ACLs) |
 
 They create and delete their own items and never write credentials to disk. `e2e-webauthn` (and its Firefox
 twin) adds a temporary security key to the account and removes it again; on a real server it refuses to run if

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Injected on demand with chrome.scripting.executeScript. Must be self-contained (it is serialised).
 
-export function fillPage(expectedOrigin, username, password) {
+export function fillPage(expectedOrigin, username, password, totp = null) {
   // The tab may have navigated between the user's click and injection.
   if (location.origin !== expectedOrigin) return { error: 'Page changed, fill aborted' };
 
@@ -16,7 +16,38 @@ export function fillPage(expectedOrigin, username, password) {
     return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05;
   };
   const usable = (el) => !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore') && visible(el);
-  const textLike = (el) => ['text', 'email', 'tel', ''].includes((el.getAttribute('type') ?? '').toLowerCase()) || el.type === 'text';
+  // Why a field is not used (for the debug log when nothing could be filled; no values, no names).
+  const skipped = (el) => {
+    if (el.disabled) return 'disabled';
+    if (el.readOnly) return 'read-only';
+    if (el.hasAttribute('data-bwignore')) return 'ignored';
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.height < 8) return `size ${Math.round(r.width)}x${Math.round(r.height)}`;
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return 'off-screen';
+    if (!visible(el)) return 'hidden by style';
+    return 'usable';
+  };
+  // Field classification, first match wins (the same rules as the Android app's FormParser): a one-time code
+  // field is recognised before anything else, so it is never taken for the username ("login_otp" is a code field).
+  const OTP_WORDS = /(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|one[-_ ]?time|onetime|verification[-_ ]?code|auth(entication)?[-_ ]?code|authenticator|security[-_ ]?code|sms[-_ ]?code|two[-_ ]?factor|bestätigungscode|sicherheitscode|einmal/;
+  const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
+  const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
+  const USER_WORDS = /user|e-?mail|(^|[^a-z])mail([^a-z]|$)|login|account|ident|benutzer|anmelde|kennung/;
+  /** 'otp' | 'password' | 'username' | 'text' | null (not a field VaultConnect fills). */
+  const classify = (el) => {
+    const type = (el.getAttribute('type') ?? '').toLowerCase();
+    const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
+    const words = `${el.name} ${el.id} ${el.placeholder ?? ''} ${el.getAttribute('aria-label') ?? ''}`.toLowerCase();
+    const numeric = type === 'number' || type === 'tel' || (el.getAttribute('inputmode') ?? '').toLowerCase() === 'numeric';
+    const maxLen = el.maxLength > 0 ? el.maxLength : 0;
+    if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
+    if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
+    if (type === 'password') return 'password';
+    if (!['text', 'email', 'tel', ''].includes(type)) return null;
+    // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
+    if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
+    return 'text';
+  };
 
   // Include inputs inside open shadow roots.
   const all = [];
@@ -27,19 +58,23 @@ export function fillPage(expectedOrigin, username, password) {
   walk(document);
   const inputs = all.filter(usable);
 
+  const kinds = new Map(inputs.map((i) => [i, classify(i)]));
   const focused = document.activeElement instanceof HTMLInputElement && usable(document.activeElement) ? document.activeElement : null;
-  const pwFields = inputs.filter((i) => i.type === 'password');
-  const pwField = focused?.type === 'password' ? focused : pwFields.find((i) => i.autocomplete !== 'new-password') ?? pwFields[0] ?? null;
+  const pwFields = inputs.filter((i) => kinds.get(i) === 'password');
+  const pwField = focused && kinds.get(focused) === 'password' ? focused : pwFields.find((i) => i.autocomplete !== 'new-password') ?? pwFields[0] ?? null;
+  // The username goes into a username field, or a plain text field when the form has none; never into a one-time
+  // code field. The focused field is preferred under the same rule ("first name" next to an email field: no).
+  const hasUserField = inputs.some((i) => kinds.get(i) === 'username');
+  const userish = (el) => kinds.get(el) === 'username' || (kinds.get(el) === 'text' && !hasUserField);
 
   let userField = null;
-  if (focused && focused !== pwField && textLike(focused)) userField = focused;
+  if (focused && focused !== pwField && userish(focused)) userField = focused;
   else if (pwField) {
     const scope = pwField.form ? inputs.filter((i) => i.form === pwField.form) : inputs;
-    const idx = scope.indexOf(pwField);
-    for (let i = idx - 1; i >= 0; i--) if (textLike(scope[i])) { userField = scope[i]; break; }
+    const before = scope.slice(0, scope.indexOf(pwField));
+    userField = before.findLast((i) => kinds.get(i) === 'username') ?? before.findLast((i) => kinds.get(i) === 'text') ?? null;
   } else {
-    const hint = /user|email|login|account|ident|name/i;
-    userField = inputs.find((i) => textLike(i) && (i.autocomplete === 'username' || i.autocomplete === 'email' || hint.test(`${i.name} ${i.id} ${i.placeholder}`))) ?? null;
+    userField = inputs.find((i) => kinds.get(i) === 'username') ?? null;
   }
 
   const setValue = (el, v) => {
@@ -50,9 +85,31 @@ export function fillPage(expectedOrigin, username, password) {
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   };
 
+  // One-time code: the focused code field, else the first one. Split inputs (one box per digit) get one digit each.
+  let filledOtp = false;
+  const otpFields = inputs.filter((i) => kinds.get(i) === 'otp');
+  if (totp && otpFields.length) {
+    const boxes = otpFields.filter((i) => i.maxLength === 1);
+    if (boxes.length >= totp.length) {
+      [...totp].forEach((d, i) => setValue(boxes[i], d));
+    } else {
+      setValue(focused && kinds.get(focused) === 'otp' ? focused : otpFields[0], totp);
+    }
+    filledOtp = true;
+  }
+
   let filledUser = false, filledPw = false;
   if (userField && username) { setValue(userField, username); filledUser = true; }
   if (pwField && password) { setValue(pwField, password); filledPw = true; }
-  (pwField ?? userField)?.focus();
-  return { user: filledUser, password: filledPw };
+  (pwField ?? userField ?? (filledOtp ? otpFields[0] : null))?.focus();
+  // Found: which fields the page has (a field may be found but stay empty when the login has no value for it).
+  const r = { user: filledUser, password: filledPw, otp: filledOtp, found: { user: !!userField, password: !!pwField, otp: otpFields.length > 0 } };
+  if (!filledUser && !filledPw && !filledOtp) {
+    // Nothing filled: what the page had, for the debug log (type / kind / why skipped), and where it was.
+    r.seen = all.filter((el) => !['hidden', 'submit', 'button', 'checkbox', 'radio', 'image', 'reset', 'file'].includes((el.getAttribute('type') ?? '').toLowerCase()))
+      .slice(0, 12).map((el) => `${(el.getAttribute('type') || 'text').toLowerCase()}/${classify(el) ?? '-'}/${skipped(el)}`);
+    r.frames = document.querySelectorAll('iframe').length;
+    r.top = window === window.top;
+  }
+  return r;
 }

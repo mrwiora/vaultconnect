@@ -96,10 +96,10 @@ async function rsaPair() {
 
 /**
  * Create an account with a random password, two organisations (Test Family: two writable collections; Test Work:
- * one) and two logins.
+ * one) and two logins. `seed: false`: the account only (store screenshots bring their own demo data).
  * @returns {{ server, email, password }} for VAULTCONNECT_SERVER / VAULTCONNECT_EMAIL / VAULTCONNECT_PASSWORD
  */
-export async function createAccount(server, email) {
+export async function createAccount(server, email, { seed = true } = {}) {
   email = email.toLowerCase();
   const password = b64encode(randomBytes(18)); // random per run, never written anywhere
   const masterKey = await makeMasterKey(password, email, KDF);
@@ -117,6 +117,7 @@ export async function createAccount(server, email) {
     kdf: KDF.kdfType, kdfIterations: KDF.iterations,
   }), 'register');
 
+  if (!seed) return { server, email, password };
   // Seed data, through the API as a client would.
   const api = new VaultwardenApi({ baseUrl: server, device: { type: 2, identifier: crypto.randomUUID(), name: 'vaultconnect-test-setup' } });
   await api.login(email, await hashMasterPassword(masterKey, password));

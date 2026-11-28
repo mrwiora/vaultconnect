@@ -1,0 +1,14 @@
+# Test-only: a software FIDO2 security key on Linux UHID for the "softkey" e2e suite (tests/e2e-softkey.mjs).
+[package]
+name = "vaultconnect-softkey"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+# Pinned to the upstream commit with RP-bound wrapped credential IDs (#190, #191): before it, credentials for
+# long RP IDs (Chrome's "chrome-extension://…") exceeded maxCredentialIdLength. After the next release a version
+# tag can replace it.
+[dependencies]
+soft-fido2 = { git = "https://github.com/pando85/soft-fido2", rev = "ae487143fca35609702825c35c234177d694fbec" }
+soft-fido2-transport = { git = "https://github.com/pando85/soft-fido2", rev = "ae487143fca35609702825c35c234177d694fbec" }
