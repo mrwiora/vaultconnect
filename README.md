@@ -197,6 +197,9 @@ No timings were measured, so the figures describe how much code is loaded, not r
 
 ## Security
 
+Privacy policy: [PRIVACY.md](PRIVACY.md) — everything is stored on your own device; the only server is the
+Vaultwarden server you choose.
+
 - The master password is never stored. Only server-encrypted data is written to disk; the unlocked vault key is
   held in memory and discarded when the browser closes.
 - Websites cannot access VaultConnect's pages. On-page features are opt-in; filling requires a genuine click on a
