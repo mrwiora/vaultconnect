@@ -66,9 +66,17 @@ default), if the clipboard still holds it.
 
 ## Websites
 
-VaultConnect gives a website data only when you ask for it: the username, password or one-time code you fill into
-that site's form, or — if you turn on passkeys — the standard WebAuthn answer for a passkey you choose. The on-page
-features are off until you turn them on.
+**What VaultConnect reads from websites**, on your device only:
+
+- **The address of the page you are on**, to find the logins saved for that site. It is used in memory only, never
+  stored and never sent anywhere.
+- **Form fields of the page**, only to fill them when you choose a login, and — if you turn on the save prompt — to
+  offer saving the username and password you submit. A login offered for saving is kept in memory only until you
+  save it, dismiss it or lock VaultConnect.
+
+**What VaultConnect gives a website**, only when you ask for it: the username, password or one-time code you fill
+into that site's form, or — if you turn on passkeys — the standard WebAuthn answer for a passkey you choose. The
+on-page features are off until you turn them on.
 
 ## Security keys
 
@@ -84,6 +92,14 @@ your server with a security key as second factor uses the key's signature, which
   until you uninstall the extension.
 - **Uninstalling** the extension removes everything it stored.
 - Your vault on the server stays there; manage or delete it with your server (for example in its web vault).
+
+## Limited Use
+
+The use of user data by VaultConnect complies with the
+[Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq),
+including the Limited Use requirements. User data is used only to provide VaultConnect's single purpose — connecting
+your browser to your password server and filling your logins — and is not sold, not transferred to anyone else, not
+used for advertising, and not used to determine creditworthiness or for lending.
 
 ## Changes and contact
 
