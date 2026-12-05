@@ -10,16 +10,16 @@
 // enforcement while the next read is failing. Empty results are retried for a while because Firefox
 // can return undefined while managed storage is still initialising.
 
-import { normalizeManaged } from "../core/managed.js";
+import { normalizeManaged } from '../core/managed.js';
 
 const RETRY_MS = 5000;
 const READ_TIMEOUT_MS = 2000;
 const EMPTY_RETRIES = 6;
-const SESSION_KEY = "managedPolicy";
+const SESSION_KEY = 'managedPolicy';
 
 let settings = {};
-let status = "unknown"; // unknown | ok | error | unsupported
-let lastSuccessfulJson = "{}";
+let status = 'unknown'; // unknown | ok | error | unsupported
+let lastSuccessfulJson = '{}';
 let lastAttempt = 0;
 let everLoaded = false;
 let emptyRetries = 0;
@@ -58,12 +58,12 @@ function hydrateSession() {
       const area = sessionArea();
       if (!area?.get) return;
       const stored = (await area.get(SESSION_KEY))?.[SESSION_KEY];
-      if (stored && typeof stored === "object") {
+      if (stored && typeof stored === 'object') {
         if (Object.keys(stored).length) {
           settings = normalizeManaged(stored);
           lastSuccessfulJson = JSON.stringify(settings);
           everLoaded = true;
-          status = "ok";
+          status = 'ok';
         } else if (area.remove) {
           // Empty policies are deliberately not cached: they must not count as a loaded policy
           // after a worker restart when an administrator may have added one in between.
@@ -77,15 +77,11 @@ function hydrateSession() {
   return hydrated;
 }
 
-const isMissingPolicy = (error) =>
-  /managed storage.*not found|manifest not found/i.test(String(error?.message ?? error ?? ""));
+const isMissingPolicy = (error) => /managed storage.*not found|manifest not found/i.test(String(error?.message ?? error ?? ''));
 
 const withTimeout = (promise) =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("managed storage read timed out")),
-      READ_TIMEOUT_MS,
-    );
+    const timer = setTimeout(() => reject(new Error('managed storage read timed out')), READ_TIMEOUT_MS);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -100,12 +96,12 @@ const withTimeout = (promise) =>
 
 function scheduleEmptyRetry() {
   if (retryTimer || emptyFinal) return;
-  if (status === "ok" && Object.keys(settings).length) return;
-  if (status !== "ok" && status !== "initialising") return;
-  if (emptyRetries >= EMPTY_RETRIES || typeof setTimeout !== "function") return;
+  if (status === 'ok' && Object.keys(settings).length) return;
+  if (status !== 'ok' && status !== 'initialising') return;
+  if (emptyRetries >= EMPTY_RETRIES || typeof setTimeout !== 'function') return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    if (status === "ok" ? !Object.keys(settings).length : status === "initialising") refresh();
+    if (status === 'ok' ? !Object.keys(settings).length : status === 'initialising') refresh();
   }, RETRY_MS);
   retryTimer.unref?.(); // Node tests must not stay alive for this timer
 }
@@ -118,7 +114,7 @@ async function read() {
   if (!area?.get) {
     // No managed storage in this browser/context: treat as "no policy" and stop asking.
     settings = {};
-    status = "unsupported";
+    status = 'unsupported';
     everLoaded = true;
     emptyFinal = true;
     return { changed: status !== beforeStatus };
@@ -128,7 +124,7 @@ async function read() {
     if (raw == null) {
       // The browser is still initialising (or returned no answer). Keep whatever policy is
       // already in effect and do not overwrite the session cache with an empty policy.
-      status = "initialising";
+      status = 'initialising';
       emptyFinal = false;
       emptyRetries++;
       scheduleEmptyRetry();
@@ -139,18 +135,24 @@ async function read() {
     const valuesChanged = json !== lastSuccessfulJson;
     lastSuccessfulJson = json;
     settings = next;
-    status = "ok";
+    status = 'ok';
     everLoaded = true;
     if (Object.keys(settings).length) {
       emptyRetries = 0;
       emptyFinal = false;
-      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
     } else {
       // A definitive empty result (Chrome {} or Firefox's missing-manifest error below):
       // no policy exists, so there is nothing to poll for.
       emptyFinal = true;
       emptyRetries = 0;
-      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
     }
     persist();
     return { changed: valuesChanged || status !== beforeStatus };
@@ -158,19 +160,22 @@ async function read() {
     if (isMissingPolicy(e)) {
       // Firefox rejects when no native manifest/3rdparty policy exists. That is "no policy",
       // not a broken managed-storage subsystem.
-      const valuesChanged = lastSuccessfulJson !== "{}";
-      lastSuccessfulJson = "{}";
+      const valuesChanged = lastSuccessfulJson !== '{}';
+      lastSuccessfulJson = '{}';
       settings = {};
-      status = "ok";
+      status = 'ok';
       everLoaded = true;
       emptyFinal = true;
       emptyRetries = 0;
-      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       persist();
       return { changed: valuesChanged || status !== beforeStatus };
     }
     // Keep the last successful policy; an error must not silently turn into "no policy".
-    status = "error";
+    status = 'error';
     return { changed: status !== beforeStatus };
   }
 }
@@ -209,15 +214,13 @@ function refresh() {
  */
 export function getManagedSettings() {
   if (inFlight) return inFlight.then(() => settings);
-  if (status === "unsupported") return Promise.resolve(settings);
-  if (status === "ok") {
-    if (Object.keys(settings).length || emptyFinal)
-      return Promise.resolve(settings);
+  if (status === 'unsupported') return Promise.resolve(settings);
+  if (status === 'ok') {
+    if (Object.keys(settings).length || emptyFinal) return Promise.resolve(settings);
     if (Date.now() - lastAttempt < RETRY_MS) return Promise.resolve(settings);
     return refresh().then(() => settings);
   }
-  if ((status === "initialising" || status === "error") && Date.now() - lastAttempt < RETRY_MS)
-    return Promise.resolve(settings);
+  if ((status === 'initialising' || status === 'error') && Date.now() - lastAttempt < RETRY_MS) return Promise.resolve(settings);
   return refresh().then(() => settings);
 }
 
@@ -236,5 +239,5 @@ export const onManagedChanged = (fn) => {
 };
 
 globalThis.chrome?.storage?.onChanged?.addListener((_changes, areaName) => {
-  if (areaName === "managed") refreshManaged();
+  if (areaName === 'managed') refreshManaged();
 });
