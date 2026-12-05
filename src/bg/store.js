@@ -17,6 +17,8 @@ import { VaultwardenApi } from '../core/api.js';
 import { KeyRing } from '../core/account.js';
 import { SymmetricKey, decryptString, encrypt } from '../core/crypto.js';
 import { indexEntry, CipherType } from '../core/vault.js';
+import { mergeSettings, withoutManaged } from '../core/managed.js';
+import { getManagedSettings } from './managed.js';
 import { dlog } from './debug.js';
 import { DEFAULT_GENERATOR } from '../core/generator.js';
 
@@ -56,11 +58,25 @@ const listeners = new Set();
 export const onVaultChanged = (fn) => listeners.add(fn);
 
 export const getAccount = async () => (await local.get('account')).account ?? null;
-export const getSettings = async () => ({ ...DEFAULT_SETTINGS, ...(await local.get('settings')).settings });
+/** Settings as stored locally (the user's own values, without policy overrides). */
+export const getStoredSettings = async () => ({
+  ...DEFAULT_SETTINGS,
+  ...(await local.get('settings')).settings,
+});
+export const getSettings = async () => mergeSettings(
+  DEFAULT_SETTINGS,
+  (await local.get('settings')).settings,
+  await getManagedSettings(),
+);
+/**
+ * Writes a settings patch to storage.local. Managed scalar keys are dropped (the policy wins).
+ * blockedHosts is the user's personal list; the policy hosts are added back when settings are read.
+ */
 export async function patchSettings(patch) {
-  const next = { ...(await getSettings()), ...patch };
-  await local.set({ settings: next });
-  return next;
+  const clean = withoutManaged(patch, await getManagedSettings());
+  const stored = { ...(await getStoredSettings()), ...clean };
+  await local.set({ settings: stored });
+  return getSettings();
 }
 
 // ---------- secrets kept apart from the account ----------

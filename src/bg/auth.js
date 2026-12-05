@@ -12,6 +12,8 @@ import {
   saveTokens, setAutoLockHandler, getSettings,
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
+import { serverAllowed } from '../core/managed.js';
+import { getManagedSettings, managedLoaded, managedStatus, refreshManaged } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
 import { live, startLive, updateIcon, setServerLogoutHandler } from './status.js';
@@ -58,9 +60,34 @@ async function saveRememberToken(server, email, token, key) {
 let pendingTfa = null;
 const PENDING_TFA_MS = 5 * 60_000;
 
+/** A managed server policy must also hold for a login that was prepared earlier. */
+async function assertManagedServer(server) {
+  let managed = await getManagedSettings();
+  if (!managedLoaded() && managedStatus() === 'initialising') {
+    // One immediate retry instead of refusing a login during a short Firefox start-up race;
+    // still fail closed if the browser cannot produce a definitive answer.
+    managed = await refreshManaged();
+  }
+  if (!managedLoaded()) {
+    // No policy has ever been confirmed (initialising, or every read failed): fail closed for a
+    // new authentication instead of guessing that there is no managed server.
+    throw new Error('Managed settings are unavailable. Please try again.');
+  }
+  if (!serverAllowed(server, managed)) {
+    throw new Error('The server is managed by your organization');
+  }
+}
+
+/** Forget a prepared login and any half-finished two-factor step (policy changes). */
+export async function clearPendingLogin() {
+  pendingTfa = null;
+  await session.remove('pendingLogin');
+}
+
 export async function login({ server, email, password, remember, acceptKdfChange = false }) {
   email = String(email).trim().toLowerCase();
   pendingTfa = null;
+  await assertManagedServer(server);
   const prev = await getAccount();
   // This browser's device identity (not secret) survives logout: the server binds "remember this device" to it.
   const device = prev?.device ?? (await local.get('device')).device ?? {
@@ -122,6 +149,12 @@ export async function loginSecondFactor({ tfa, remember }) {
   }
   const second = secondFactor(tfa);
   if (!second) throw new Error('Invalid two-factor input');
+  try {
+    await assertManagedServer(ctx.api.base);
+  } catch (e) {
+    pendingTfa = null; // the policy changed after the first step: start over under the managed server
+    throw e;
+  }
   dlog('lock', 'sending second factor', { provider: second.provider });
   let tok;
   try {
@@ -142,6 +175,8 @@ export function pendingSecondFactor() {
 }
 
 async function completeLogin(ctx, tok, password) {
+  // Final check after the network round-trip, before any account/token is persisted.
+  await assertManagedServer(ctx.api.base);
   const { api, email, pre, prev, kdfSeen, kdfKey, masterKey, rememberToken, rememberKey } = ctx;
   const fromToken = masterPasswordUnlockData(tok, email);
   const unlockData = fromToken ?? { salt: pre.salt ?? email, kdf: pre.kdf, wrappedUserKey: tok.key };
@@ -323,9 +358,11 @@ export async function logout() {
 export async function prepareLogin({ server, email }) {
   const u = new URL(String(server));
   if (!/^https?:$/.test(u.protocol)) throw new Error('Invalid server URL');
+  const target = u.origin + u.pathname.replace(/\/$/, '');
+  await assertManagedServer(target);
   const e = String(email ?? '').trim();
   if (!e || e.length > 254) throw new Error('Invalid email');
-  await session.set({ pendingLogin: { server: u.origin + u.pathname.replace(/\/$/, ''), email: e, at: Date.now() } });
+  await session.set({ pendingLogin: { server: target, email: e, at: Date.now() } });
   return { ok: true };
 }
 
