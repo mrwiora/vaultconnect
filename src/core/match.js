@@ -1,41 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // URI matching compatible with Bitwarden's match types.
 
+import { registrableDomain } from './psl.js';
+
 export const UriMatch = Object.freeze({ Domain: 0, Host: 1, StartsWith: 2, Exact: 3, RegularExpression: 4, Never: 5 });
 
 const isIp = (h) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':') || h.startsWith('[');
 const normHost = (h) => h.toLowerCase().replace(/\.$/, '');
 
-// Registries rather than sites: anyone can get a subdomain there. Without a full public-suffix list
-// this errs on the safe side: a saved host that is one of these (or looks like one) matches only itself.
-const SHARED_SUFFIXES = new Set([
-  'github.io', 'gitlab.io', 'herokuapp.com', 'blogspot.com', 'netlify.app', 'vercel.app', 'pages.dev',
-  'workers.dev', 'azurewebsites.net', 'cloudfront.net', 'appspot.com', 'firebaseapp.com', 'web.app',
-  'duckdns.org', 'ddns.net', 'myshopify.com', 'onrender.com', 'fly.dev', 'ngrok.io', 'ngrok-free.app',
-  'amazonaws.com', 'synology.me', 'glitch.me', 'repl.co', 'dyndns.org', 'no-ip.org', 'freeddns.org',
-]);
-const SECOND_LEVEL = /^(co|com|net|org|gov|edu|ac|or|ne|go|gv|ltd|plc|me|mil|nom|sch|info|biz|gob|nic)$/;
-
-/** True for a host that is a public suffix, or looks like one (single label, co.uk, com.ng, gov.ua ...). */
+/** True for a host that is itself a public suffix (or an IP); such a host must match only itself. */
 export function suffixLike(host) {
-  const p = host.split('.');
-  if (p.length < 2 || SHARED_SUFFIXES.has(host)) return true;
-  return p.length === 2 && p[1].length === 2 && SECOND_LEVEL.test(p[0]);
+  return !registrableDomain(host);
 }
 
 /**
- * Domain match without a public-suffix list: the page host must be the saved host or one of its
- * subdomains (a saved "www." is ignored). Sibling hosts never match, so a login for bank.com.ua does
- * not fill on evil.com.ua, nor one for me.duckdns.org on you.duckdns.org. A saved host that is a
- * public suffix (com, co.uk, github.io ...) never extends to subdomains: that would be every site there.
+ * Domain match with the pinned Public Suffix List: the page host must be the saved host or one of its
+ * subdomains (a saved "www." is ignored), and both must have the same registrable domain. Sibling hosts
+ * never match, so a login for bank.com.ua does not fill on evil.com.ua. A saved host that is a public
+ * suffix never extends to subdomains, and a nested public suffix cannot inherit the parent's login.
  */
 export function sameSite(savedHost, pageHost) {
   const saved = normHost(savedHost), page = normHost(pageHost);
   if (saved === page) return true;
   if (isIp(saved) || isIp(page)) return false;
-  const base = saved.replace(/^www\./, '');
+  const stripped = saved.replace(/^www\./, '');
+  // Only ignore a leading "www." when it does not cross a public-suffix boundary. For example,
+  // www.github.io is registrable while github.io is a public suffix; stripping would lose that boundary.
+  const base = stripped !== saved && registrableDomain(stripped) === registrableDomain(saved) ? stripped : saved;
   if (page === base) return !suffixLike(base);
-  return !suffixLike(base) && page.endsWith(`.${base}`);
+  if (suffixLike(base) || !page.endsWith(`.${base}`)) return false;
+  return registrableDomain(base) === registrableDomain(page);
 }
 
 /** This computer: localhost, its subdomains (RFC 6761, browsers treat them as secure), loopback addresses. */
