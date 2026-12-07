@@ -2,7 +2,7 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, loginFillSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
@@ -199,26 +199,30 @@ export async function fill({ id, confirmed = false, grant, tabId = null }) {
 /** Fill a login into one frame. `origin` is re-checked inside the page before writing. */
 export async function fillInto({ tabId, frameId, origin, id }) {
   const { c } = entry(id);
-  const s = await loginSecrets(c, state.ring);
+  const s = await loginFillSecrets(c, state.ring);
   // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
   const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
+  // Text and hidden custom fields fill matching extra secret fields (e.g. a PIN). They reach the page as stored:
+  // values and names are never truncated, and nothing at all is decrypted for items whose passwords are hidden.
+  const custom = s.fields.filter((f) => f.name && f.value);
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,
-    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp],
+    args: [origin, s.username, s.password, totp, custom],
   });
   const r = res?.result ?? {};
   // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.
-  const filled = [r.user && 'username field', r.password && 'password field', r.otp && 'code field'].filter(Boolean);
-  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.otp && 'code field'].filter(Boolean);
+  const filled = [r.user && 'username field', r.password && 'password field', r.extra && 'extra field', r.otp && 'code field'].filter(Boolean);
+  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.extra && 'extra field', r.found?.otp && 'code field'].filter(Boolean);
+  const cleared = r.clearedExtra ? 'extra field' : 'none';
   // What the login lacks for the fields the page has (no values: only which parts are empty).
   const missing = [r.found?.user && !s.username && 'username', r.found?.password && !s.password && 'password',
     r.found?.otp && !s.totp && 'TOTP secret'].filter(Boolean);
   dlog('page', 'fill', { version: buildVersion(), host: new URL(origin).host, frameId, filled: filled.join(', ') || 'none',
-    found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
+    cleared, found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
     ...(r.seen ? { fields: r.seen, iframes: r.frames, topFrame: r.top } : {}), ...(res?.result === undefined ? { injected: 'no result' } : {}) });
   if (r.error) throw new Error(r.error);
-  if (!r.user && !r.password && !r.otp) {
+  if (!r.user && !r.password && !r.otp && !r.extra && !r.clearedExtra) {
     if (missing.length) throw new Error(`This login has no ${missing.join(' or ')} for the fields on this page`);
     throw new Error('No login fields found on this page');
   }
