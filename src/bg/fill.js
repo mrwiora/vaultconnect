@@ -2,7 +2,12 @@
 // Injected on demand with chrome.scripting.executeScript. Must be self-contained (it is serialised).
 // The field classifier is also in src/content/page.js (a content script cannot import): keep both in sync.
 
-export function fillPage(expectedOrigin, username, password, totp = null, customFields = []) {
+/**
+ * Fill the login into the page. With `probe` set, write nothing and report only the names (id / name attribute,
+ * lowercased) of the extra secret fields (PIN) this fill would use: the background then sends just the custom
+ * fields with those names, so no other custom value reaches the page.
+ */
+export function fillPage(expectedOrigin, username, password, totp = null, customFields = [], probe = false) {
   // The tab may have navigated between the user's click and injection.
   if (location.origin !== expectedOrigin) return { error: 'Page changed, fill aborted' };
 
@@ -130,19 +135,23 @@ export function fillPage(expectedOrigin, username, password, totp = null, custom
   const otpFields = inputs.filter((i) => kinds.get(i) === 'otp' && (!fillScope || rootOf(i) === fillScope));
 
   const custom = Array.isArray(customFields) ? customFields : [];
+  // A custom field is selected only by the input's id or name attribute. The page writes placeholder and
+  // aria-label as free text ("Recovery code"), which would let it pick any of the login's custom fields.
+  const keysOf = (el) => [el.getAttribute('id'), el.getAttribute('name')]
+    .filter((v) => typeof v === 'string' && v.trim() !== '').map((v) => v.trim().toLowerCase());
   const customFor = (el) => {
-    const names = [el.id, el.name, el.getAttribute('aria-label') ?? '', el.placeholder ?? '']
-      .filter((v) => typeof v === 'string' && v !== '').map((v) => v.trim().toLowerCase());
-    return custom.find((f) => f?.name && names.includes(String(f.name).trim().toLowerCase())) ?? null;
+    const keys = keysOf(el);
+    return custom.find((f) => f?.name && keys.includes(String(f.name).trim().toLowerCase())) ?? null;
   };
   const extraFields = inputs.filter((i) => kinds.get(i) === 'extra');
-  const scoped = pwScope ? extraFields.filter((e) => formOf(e) === pwScope) : [];
-  // Extra secret fields (PIN/passcode): a custom field fills the page field whose id, name, aria-label or
-  // placeholder equals its name (exact, case-insensitive, as Bitwarden matches custom fields). Only the ones the
-  // classifier marked 'extra' are touched, and only in the chosen password's form: without that form nothing is
-  // filled (a missing form is not permission to write into every other form on the page).
+  const scoped = (pwScope ? extraFields.filter((e) => formOf(e) === pwScope) : []).slice(0, 3);
+  if (probe) return { extraKeys: [...new Set(scoped.flatMap(keysOf))] };
+  // Extra secret fields (PIN/passcode): a custom field fills the page field whose id or name equals its name
+  // (exact, case-insensitive). Only the ones the classifier marked 'extra' are touched, at most three, and only in
+  // the chosen password's form: without that form nothing is filled (a missing form is not permission to write
+  // into every other form on the page).
   const wanted = new Map();
-  for (const el of scoped.slice(0, 3)) {
+  for (const el of scoped) {
     const f = customFor(el);
     if (f?.value) wanted.set(el, f.value);
   }

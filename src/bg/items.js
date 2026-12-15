@@ -2,7 +2,7 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, loginFillSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, loginFillSecrets, selectCustomFields, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
@@ -196,15 +196,28 @@ export async function fill({ id, confirmed = false, grant, tabId = null }) {
   return fillInto({ tabId: tab.id, frameId: 0, origin: url.origin, id });
 }
 
+/** The custom fields whose name is the id / name of an extra secret field the fill will use (probe pass). */
+async function customForPage({ tabId, frameId, origin }, fields) {
+  if (!fields.length) return [];
+  const [probe] = await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [frameId] },
+    func: fillPage,
+    args: [origin, null, null, null, [], true],
+  });
+  return selectCustomFields(fields, probe?.result?.extraKeys);
+}
+
 /** Fill a login into one frame. `origin` is re-checked inside the page before writing. */
 export async function fillInto({ tabId, frameId, origin, id }) {
   const { c } = entry(id);
   const s = await loginFillSecrets(c, state.ring);
   // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
   const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
-  // Text and hidden custom fields fill matching extra secret fields (e.g. a PIN). They reach the page as stored:
-  // values and names are never truncated, and nothing at all is decrypted for items whose passwords are hidden.
-  const custom = s.fields.filter((f) => f.name && f.value);
+  // Text and hidden custom fields fill matching extra secret fields (e.g. a PIN), but only those the page has a
+  // field for: a first pass asks the page for the id / name of its extra fields (no values sent), and only custom
+  // fields with one of those names go along with the fill. Values are never truncated; nothing at all is
+  // decrypted for items whose passwords are hidden.
+  const custom = await customForPage({ tabId, frameId, origin }, s.fields.filter((f) => f.name && f.value));
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,

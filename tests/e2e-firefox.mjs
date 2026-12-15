@@ -122,6 +122,13 @@ const srv = http.createServer((q, r) => {
     return;
   }
   // A court e-filing style login: a PIN is a second secret field next to the password, not the password.
+  // placeholder / aria-label name another custom field: only id and name select one.
+  if (q.url.startsWith('/efile-label')) {
+    r.end(`<!doctype html><body style="margin:40px"><form action="/x"><input id=u name=username style="width:300px;height:32px">
+      <input id=p name=passwd type=password style="width:300px;height:32px">
+      <input id=pc name=passcode type=password placeholder="Recovery code" aria-label="Recovery code" style="width:120px;height:32px"></form>`);
+    return;
+  }
   if (q.url.startsWith('/efile')) {
     r.end(`<!doctype html><body style="margin:40px"><form action="/x">
       <b>Username:</b> <input id=u name=username maxlength=15 style="width:300px;height:32px"><br>
@@ -266,7 +273,8 @@ try {
     type: 1, encryptedFor: other.userId,
     name: await encrypt('Site e-file', other.userKey),
     login: { username: await encrypt('efile-user', other.userKey), password: await encrypt('efile-pw', other.userKey), uris: [{ uri: await encrypt('127.0.0.1', other.userKey), match: null }] },
-    fields: [{ type: 1, name: await encrypt('pin', other.userKey), value: await encrypt('907413', other.userKey) }],
+    fields: [{ type: 1, name: await encrypt('pin', other.userKey), value: await encrypt('907413', other.userKey) },
+      { type: 1, name: await encrypt('Recovery code', other.userKey), value: await encrypt('RC-5521-0098', other.userKey) }],
   })).id;
   created.push(efileId);
   await msg('sync');
@@ -281,6 +289,16 @@ try {
     r = await msg('fill', { id: itemId });
     ev = await vals();
     check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'ff-user' && ev[1] === 'ff-pw-2' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
+    await bidi('browsingContext.close', { context: t });
+  }
+  {
+    const t = await newTab(`${base}/efile-label`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(300);
+    r = await msg('fill', { id: efileId });
+    const ev = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pc').value]`);
+    check('extra field: placeholder / aria-label never select a custom field', r.ok && ev.join('|') === 'efile-user|efile-pw|',
+      JSON.stringify({ r: r.data ?? r.error, ev }));
     await bidi('browsingContext.close', { context: t });
   }
   // Dynamic form with the password hidden: the PIN this extension filled is not offered for saving.

@@ -90,6 +90,18 @@ export async function loginFillSecrets(cipher, ring) {
   };
 }
 
+/**
+ * The custom fields a fill may send to the page: those whose name equals (case-insensitive, trimmed) one of the
+ * id / name attributes the page reported for its extra secret fields. Anything else stays in the background.
+ * @param {{name: string, value: string}[]} fields text/hidden custom fields of the login
+ * @param {unknown} keys lowercased id / name attributes from the page (untrusted)
+ */
+export function selectCustomFields(fields, keys) {
+  if (!Array.isArray(keys) || !keys.length) return [];
+  const wanted = new Set(keys.filter((k) => typeof k === 'string' && k.length <= 256).slice(0, 6));
+  return fields.filter((f) => wanted.has(String(f.name).trim().toLowerCase()));
+}
+
 // ---------- passkeys (login.fido2Credentials, Bitwarden format; every field but creationDate encrypted) ----------
 
 const PASSKEY_FIELDS = ['credentialId', 'keyType', 'keyAlgorithm', 'keyCurve', 'keyValue', 'rpId', 'rpName',
