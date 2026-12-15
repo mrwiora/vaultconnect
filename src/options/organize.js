@@ -19,7 +19,7 @@ let dragging = null; // ids being dragged
 let pressing = false; // the pointer is down on a row: a drag may start
 let redrawLater = false; // a live update came in while pressing or dragging: redraw afterwards (keeps source and target)
 let editingFolder = null; // folder id being renamed, '' for a new one, null: none
-let busy = false;
+let queue = Promise.resolve(); // changes, one after the other (see run)
 let lastStatus = null;
 
 function el(tag, props = {}, ...children) {
@@ -104,55 +104,72 @@ function confirmDialog({ title, text, note = '', ok, ack = '' }) {
   });
 }
 
-/** One change at a time; the tab is redrawn from the synced vault afterwards. */
-async function run(fn) {
-  if (busy) return;
-  busy = true;
-  try { await fn(); } catch (e) { status(e.message, true); } finally { busy = false; }
-  if (lastStatus) await renderOrganize(lastStatus).catch(() => {});
+/**
+ * One change at a time, in the order the user asked for them; the tab is redrawn from the synced vault after each,
+ * so the next one is decided on fresh data. A change asked for while another runs waits for it: the vault (and the
+ * list) can show the first change before its request has returned, so a drop or click right after it is common.
+ */
+function run(fn) {
+  queue = queue.then(async () => {
+    try { await fn(); } catch (e) { status(e.message, true); }
+    if (lastStatus) await renderOrganize(lastStatus).catch(() => {});
+  });
+  return queue;
 }
 
-/** Move `ids` to a target (folder or collection), asking first where that is needed. */
+/**
+ * Move `ids` to a target (folder or collection), asking first where that is needed. The selection is used up at
+ * once, not only when the server has answered: a drag right after must not carry it again. It comes back if the
+ * move is cancelled or fails.
+ */
 function apply(target, ids) {
+  const had = ids.filter((id) => selected.delete(id));
+  if (had.length) render();
   return run(async () => {
-    if (!allowed(target, ids)) return;
-    const n = ids.length;
-    if (target.kind === 'folder') {
-      await send('moveToFolder', { ids, folderId: target.id || null });
-      selected.clear();
-      status(target.id ? t('orgMovedFolder', n, folderName(target.id)) : t('orgNoFolderDone', n));
-      return;
+    let moved = false;
+    try { moved = await move(target, ids); } finally {
+      if (!moved) for (const id of had) if (byId(id)) selected.add(id);
     }
-    // Items that ask for the master password again: one confirmation for all of them.
-    const grantsFor = async () => {
-      const ask = ids.filter((id) => byId(id).reprompt);
-      return ask.length ? askReprompt({ ids: ask }, 'share') : {};
-    };
-    if (target.kind === 'personal') {
-      if (!(await confirmMoveOut(leaving(ids, null), t('orgPersonal')))) return;
-      const grants = await grantsFor();
-      if (!grants) return;
-      const r = await send('toPersonal', { ids, grants, confirmed: true });
-      selected.clear();
-      status(t('orgToPersonalDone', r.moved));
-      return;
-    }
-    const c = collection(target.id);
-    const out = leaving(ids, c.orgId);
-    if (!(await confirmMoveOut(out, c.orgName))) return;
-    const personal = ids.filter((id) => !byId(id).organizationId);
-    if (personal.length && !(await confirmDialog({
-      title: t('orgMoveTitle', c.orgName),
-      text: t('orgMoveText', personal.length, c.name, c.orgName),
-      note: t('orgMoveNote'),
-      ok: t('orgMoveOk', c.orgName),
-    }))) return;
-    const grants = await grantsFor();
-    if (!grants) return;
-    const r = await send('toCollection', { ids, collectionId: c.id, grants, confirmed: out.size > 0 });
-    selected.clear();
-    status(t('orgToCollectionDone', r.added + r.moved, `${c.orgName} › ${c.name}`));
   });
+}
+
+/** The move itself: true when done, false when not allowed or cancelled (throws when it failed). */
+async function move(target, ids) {
+  if (!allowed(target, ids)) return false;
+  const n = ids.length;
+  if (target.kind === 'folder') {
+    await send('moveToFolder', { ids, folderId: target.id || null });
+    status(target.id ? t('orgMovedFolder', n, folderName(target.id)) : t('orgNoFolderDone', n));
+    return true;
+  }
+  // Items that ask for the master password again: one confirmation for all of them.
+  const grantsFor = async () => {
+    const ask = ids.filter((id) => byId(id).reprompt);
+    return ask.length ? askReprompt({ ids: ask }, 'share') : {};
+  };
+  if (target.kind === 'personal') {
+    if (!(await confirmMoveOut(leaving(ids, null), t('orgPersonal')))) return false;
+    const grants = await grantsFor();
+    if (!grants) return false;
+    const r = await send('toPersonal', { ids, grants, confirmed: true });
+    status(t('orgToPersonalDone', r.moved));
+    return true;
+  }
+  const c = collection(target.id);
+  const out = leaving(ids, c.orgId);
+  if (!(await confirmMoveOut(out, c.orgName))) return false;
+  const personal = ids.filter((id) => !byId(id).organizationId);
+  if (personal.length && !(await confirmDialog({
+    title: t('orgMoveTitle', c.orgName),
+    text: t('orgMoveText', personal.length, c.name, c.orgName),
+    note: t('orgMoveNote'),
+    ok: t('orgMoveOk', c.orgName),
+  }))) return false;
+  const grants = await grantsFor();
+  if (!grants) return false;
+  const r = await send('toCollection', { ids, collectionId: c.id, grants, confirmed: out.size > 0 });
+  status(t('orgToCollectionDone', r.added + r.moved, `${c.orgName} › ${c.name}`));
+  return true;
 }
 
 // ---------- tree ----------
@@ -186,16 +203,21 @@ function node(target, label, count, iconName, extra = {}) {
 function folderEditor(folder) {
   const input = el('input', { type: 'text', value: folder?.name ?? '', className: 'org-folder-input' });
   input.setAttribute('aria-label', t(folder ? 'orgRenameFolder' : 'orgNewFolder'));
-  const finish = (save) => run(async () => {
-    const name = input.value.trim();
+  let done = false;
+  const finish = (save) => {
+    if (done) return; // Enter, then the blur of the removed input: once
+    done = true;
     editingFolder = null;
-    if (save && name && name !== folder?.name) {
-      if (folder) await send('folderRename', { id: folder.id, name });
-      else await send('folderCreate', { name });
-      status(t(folder ? 'orgFolderRenamed' : 'orgFolderCreated', name));
-    }
+    const name = input.value.trim();
+    run(async () => {
+      if (save && name && name !== folder?.name) {
+        if (folder) await send('folderRename', { id: folder.id, name });
+        else await send('folderCreate', { name });
+        status(t(folder ? 'orgFolderRenamed' : 'orgFolderCreated', name));
+      }
+    });
     render();
-  });
+  };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
@@ -226,6 +248,7 @@ function renderTree() {
     const del = el('button', { type: 'button', className: 'icon org-act', title: t('orgDeleteFolder') }, iconEl('trash', 14));
     del.setAttribute('aria-label', t('orgDeleteFolderNamed', f.name));
     del.onclick = () => run(async () => {
+      if (!struct.folders.some((x) => x.id === f.id)) return; // deleted meanwhile (e.g. clicked twice)
       const count = items.filter((x) => x.folderId === f.id).length;
       if (!(await confirmDialog({ title: t('orgDeleteTitle', f.name), text: t('orgDeleteText', count), ok: t('delete') }))) return;
       await send('folderDelete', { id: f.id });
