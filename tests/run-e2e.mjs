@@ -2,6 +2,8 @@
 //
 // Default: a throwaway Vaultwarden in Docker (tests/lib/local-server.mjs, https://vault.localhost) with a fresh
 // account per suite, so the suites are independent and run in parallel (--jobs=N at a time, default 4).
+// Several runs may run at the same time (other checkouts, other branches): each has its own container, port,
+// certificates, accounts and temporary folders; the security-key suites take a lock shared by the computer.
 //
 // --remote: against an existing server (VAULTCONNECT_SERVER, VAULTCONNECT_EMAIL, VAULTCONNECT_PASSWORD from the environment or
 // from the git-ignored .local/remote.env, template tests/remote.env.example), one suite after the
@@ -16,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer, createAccount } from './lib/local-server.mjs';
 import { localEnv, LOCAL_ENV } from './lib/common.mjs';
+import { withMachineLock } from './lib/runlock.mjs';
 
 // Longest first, so the parallel run ends early.
 // Suites with the software security key (tests/softkey) run one after the other at the end: browsers use every key
@@ -71,7 +74,8 @@ let server = null;
 if (remote) {
   for (const [i, name] of ALL.filter(wanted).entries()) {
     if (i > 0 && pause > 0) await new Promise((r) => setTimeout(r, pause * 1000));
-    await runSuite(name, process.env);
+    if (EXCLUSIVE.includes(name)) await withMachineLock('softkey', () => runSuite(name, process.env), { log: (m) => console.log(m) });
+    else await runSuite(name, process.env);
   }
 } else {
   server = await startServer({ log: (m) => console.log(m) });
@@ -85,7 +89,11 @@ if (remote) {
     };
     const worker = async () => { for (let name; (name = queue.shift());) await run(name); };
     await Promise.all(Array.from({ length: jobs }, worker));
-    for (const name of EXCLUSIVE.filter(wanted)) await run(name);
+    // The security-key suites share /dev/uhid with every other test run on this computer: one run at a time.
+    const exclusive = EXCLUSIVE.filter(wanted);
+    if (exclusive.length) {
+      await withMachineLock('softkey', async () => { for (const name of exclusive) await run(name); }, { log: (m) => console.log(m) });
+    }
   } finally {
     await stop();
   }

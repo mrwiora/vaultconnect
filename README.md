@@ -424,6 +424,12 @@ unauthenticated rate limits are lifted there, so the suites run in parallel with
 (2 days, made with `openssl`) that Node, Chromium and the Firefox test profile (`certutil` from NSS) trust for
 the run. Needs: Docker, `openssl`, `certutil`, Chromium, Firefox. A suite that hangs is stopped after 5 minutes.
 
+Several runs can run at the same time (two checkouts, two branches): each has its own container on its own port
+(another one is tried when Docker reports the port taken), its own certificates, accounts and temporary folders,
+and the browsers pick free debugging ports. Only the security-key suites (`softkey`, `softkey-firefox`) share a
+device with the whole computer (`/dev/uhid`); they hold a lock file in the system's temporary directory, so a
+second run waits for them. More runs at once mean more load: timing-sensitive checks fail more often.
+
 Against a real server instead (one suite after the other, with pauses for its login rate limit and an automatic
 retry in each suite, `tests/lib/ratelimit.mjs`):
 
