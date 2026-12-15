@@ -25,6 +25,7 @@
       # not influence the package hash.
       extensionFiles = [
         ./manifest.json
+        ./managed-schema.json
         ./_locales
         ./icons
         ./src
@@ -146,6 +147,7 @@
                   jq -e --arg v "${version}" --arg id "${extid}" '
                     .version == $v
                     and .browser_specific_settings.gecko.id == $id
+                    and .storage.managed_schema == "managed-schema.json"
                     and (.minimum_chrome_version == null)
                     and (.background.service_worker == null)
                     and ([.permissions[] | select(. == "offscreen")] | length == 0)
@@ -154,6 +156,7 @@
                   # The listing in a file: `unzip | grep -q` fails with SIGPIPE under pipefail.
                   unzip -Z1 "$xpi" > files
                   grep -qx 'src/bg/main.js' files
+                  grep -qx 'managed-schema.json' files
                   grep -qx '_locales/en/messages.json' files
                   grep -q '^vendor/hash-wasm/argon2.umd.min.js$' files
                   if grep -q '^src/offscreen/' files; then
@@ -209,9 +212,8 @@
       checks = forAllSystems (pkgs: (perSystem pkgs).checks);
       formatter = forAllSystems (pkgs: (perSystem pkgs).formatter);
 
-      # Installs the extension into home-manager managed LibreWolf profiles.
-      # It configures the browser, not VaultConnect itself (the extension has no
-      # storage.managed support; server and settings are entered in its UI).
+      # Installs the extension into home-manager managed LibreWolf profiles and,
+      # optionally, writes managed settings (chrome.storage.managed) for it.
       homeModules.default =
         {
           config,
@@ -221,7 +223,7 @@
         }:
         let
           cfg = config.vaultconnect;
-          package = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
+          defaultPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
           # Home Manager wraps LibreWolf (and applies policies) only when it installs the package itself.
           wrapped = config.programs.librewolf.package != null;
           method =
@@ -236,12 +238,85 @@
           options.vaultconnect = {
             install = lib.mkEnableOption "the VaultConnect extension for LibreWolf";
 
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = defaultPackage;
+              defaultText = lib.literalExpression "self.packages.\${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi";
+              description = ''
+                XPI package to install. Override with a signed build when
+                allowUnsigned is false. Same layout as the default: the XPI at
+                $out/vaultconnect.xpi (installMethod = policy) and under
+                $out/share/mozilla/extensions/ (installMethod = profile).
+              '';
+            };
+
             allowUnsigned = lib.mkOption {
               type = lib.types.bool;
-              default = true;
+              default = false;
               description = ''
                 Disable the browser's add-on signature requirement so the unsigned
-                XPI from this flake loads. Set to false when installing a signed build.
+                XPI from this flake loads. This applies to the whole browser, not
+                only VaultConnect; prefer a signed XPI for shared or production use.
+              '';
+            };
+
+            managed = lib.mkOption {
+              type = lib.types.nullOr (
+                lib.types.submodule {
+                  options = {
+                    server = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Vaultwarden server for new logins.";
+                    };
+                    email = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Default email shown in the login form.";
+                    };
+                    lockMinutes = lib.mkOption {
+                      type = lib.types.nullOr (lib.types.ints.between 0 1440);
+                      default = null;
+                      description = "Auto-lock after this many minutes without activity (0 = only on browser restart).";
+                    };
+                    clipboardSeconds = lib.mkOption {
+                      type = lib.types.nullOr (lib.types.ints.between 0 3600);
+                      default = null;
+                      description = "Clear copied values after this many seconds (0 = never).";
+                    };
+                    liveSync = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Keep the vault in sync while unlocked.";
+                    };
+                    debugLog = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Record background communication (never secrets).";
+                    };
+                    preferKeyUnlock = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Ask for a security key before the master password.";
+                    };
+                    unlockOnStartup = lib.mkOption {
+                      type = lib.types.nullOr lib.types.bool;
+                      default = null;
+                      description = "Open the unlock prompt when the browser starts.";
+                    };
+                    blockedHosts = lib.mkOption {
+                      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+                      default = null;
+                      description = "Hosts without on-page features (merged with the user's own list).";
+                    };
+                  };
+                }
+              );
+              default = null;
+              description = ''
+                Managed settings written for the extension. Changes need a LibreWolf
+                restart (Firefox reads managed storage at start-up). Requires
+                vaultconnect.install = true.
               '';
             };
 
@@ -273,43 +348,94 @@
             };
           };
 
-          config = lib.mkIf cfg.install (
-            lib.mkMerge [
+          config = lib.mkMerge [
+            {
+              assertions = [
+                {
+                  assertion = cfg.managed == null || cfg.install;
+                  message = "vaultconnect.managed requires vaultconnect.install = true.";
+                }
+              ];
+            }
+
+            (lib.mkIf cfg.install (
+              lib.mkMerge [
+                {
+                  assertions = [
+                    {
+                      assertion = config.programs.librewolf.enable;
+                      message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
+                    }
+                    {
+                      assertion = method != "policy" || wrapped;
+                      message = "vaultconnect.installMethod = \"policy\" requires Home Manager to wrap LibreWolf (programs.librewolf.package != null).";
+                    }
+                  ];
+                }
+
+                (lib.mkIf (!cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath) {
+                  warnings = [
+                    "VaultConnect: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed vaultconnect.package."
+                  ];
+                })
+
+                # Signature checks only have to be off while the XPI is unsigned.
+                (lib.mkIf cfg.allowUnsigned {
+                  warnings = [
+                    "VaultConnect: allowUnsigned = true disables add-on signature checks for the whole LibreWolf profile; prefer a signed XPI."
+                  ];
+                  programs.librewolf.settings."xpinstall.signatures.required" = false;
+                })
+
+                (lib.mkIf (method == "policy") {
+                  programs.librewolf.policies.ExtensionSettings.${extid} = {
+                    installation_mode = "force_installed";
+                    install_url = "file://${cfg.package}/vaultconnect.xpi";
+                  };
+                })
+
+                (lib.mkIf (method == "profile") {
+                  # Only the profile scope (1) is enabled without asking: Firefox's default is 15 (all
+                  # scopes ask); 0 would silently enable add-ons dropped into any scope.
+                  programs.librewolf.settings."extensions.autoDisableScopes" = 14;
+                  programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
+                    extensions.packages = [ cfg.package ];
+                  });
+                })
+              ]
+            ))
+
+            (lib.mkIf (cfg.install && cfg.managed != null) (
+              let
+                data = lib.filterAttrs (_: value: value != null) cfg.managed;
+                # Per-user managed-storage manifest: works with a system-wide LibreWolf
+                # (programs.librewolf.package = null). LibreWolf reads native manifests
+                # from its own directories, not Firefox's ~/.mozilla.
+                manifestPath =
+                  if pkgs.stdenv.hostPlatform.isDarwin then
+                    "Library/Application Support/LibreWolf/ManagedStorage/${extid}.json"
+                  else
+                    ".librewolf/managed-storage/${extid}.json";
+              in
               {
-                assertions = [
-                  {
-                    assertion = config.programs.librewolf.enable;
-                    message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
-                  }
-                  {
-                    assertion = method != "policy" || wrapped;
-                    message = "vaultconnect.installMethod = \"policy\" requires Home Manager to wrap LibreWolf (programs.librewolf.package != null).";
-                  }
-                ];
-              }
-
-              # Signature checks only have to be off while the XPI is unsigned.
-              (lib.mkIf cfg.allowUnsigned {
-                programs.librewolf.settings."xpinstall.signatures.required" = false;
-              })
-
-              (lib.mkIf (method == "policy") {
-                programs.librewolf.policies.ExtensionSettings.${extid} = {
-                  installation_mode = "force_installed";
-                  install_url = "file://${package}/vaultconnect.xpi";
+                home.file.${manifestPath}.text = builtins.toJSON {
+                  name = extid;
+                  description = "VaultConnect managed settings";
+                  type = "storage";
+                  data = data;
                 };
-              })
 
-              (lib.mkIf (method == "profile") {
-                # Only the profile scope (1) is enabled without asking: Firefox's default is 15 (all
-                # scopes ask); 0 would silently enable add-ons dropped into any scope.
-                programs.librewolf.settings."extensions.autoDisableScopes" = 14;
-                programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
-                  extensions.packages = [ package ];
-                });
-              })
-            ]
-          );
+                # The enforced variant when Home Manager wraps LibreWolf itself; the
+                # 3rdparty policy wins over the per-user manifest. Ignored with
+                # programs.librewolf.package = null.
+                programs.librewolf.policies."3rdparty" = {
+                  Extensions = {
+                    ${extid} = data;
+                  };
+                };
+              }
+            ))
+          ];
         };
     };
 }

@@ -95,18 +95,105 @@ imports = [ inputs.vaultconnect.homeModules.default ];
 programs.librewolf.enable = true;
 programs.librewolf.package = null; # keep a LibreWolf installed elsewhere (then: installMethod "profile")
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
+vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks browser-wide
 ```
 
-`vaultconnect.install` only installs the extension. VaultConnect's own settings (server address, email, options)
-are entered in its UI; it does not read managed storage (`storage.managed`), so they cannot be set through Nix.
+`vaultconnect.install` installs the extension. Its settings come from the settings page, or from
+`vaultconnect.managed` below for browser-managed values. Secrets (master password, tokens, security keys) are
+never configured through Nix.
 
-The current XPI is unsigned, so the module sets `xpinstall.signatures.required = false` by default. For a signed
-build, set `vaultconnect.allowUnsigned = false;` and install it through signing or a policy instead.
+The flake builds an unsigned XPI, so it needs `vaultconnect.allowUnsigned = true;`; that switches off add-on
+signature checks for the whole browser, not only for VaultConnect. Prefer a signed build via
+`vaultconnect.package` (or your own policy/signing flow) when sharing the module.
+Existing configurations that relied on the previous default must add `vaultconnect.allowUnsigned = true;`;
+the module warns when the default unsigned XPI is used with signature checks left on.
 
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
 in the profile's `extensions/` directory with `xpinstall.signatures.required = false` and
 `extensions.autoDisableScopes = 14`, or with the `ExtensionSettings` policy. `nix flake check` runs the unit tests and checks both packages.
+
+**Managed settings** (browser policy, `storage.managed`):
+
+The extension reads policy values at start-up. Managed settings are enforced (read-only in the settings page);
+`blockedHosts` is added to the user's own list instead of replacing it. Values are never secrets: server,
+email and non-secret preferences only.
+
+Home-manager writes a per-user managed-storage manifest (`~/Library/Application Support/LibreWolf/ManagedStorage/`
+on macOS, `~/.librewolf/managed-storage/` on Linux) and the `3rdparty` policy when it wraps LibreWolf itself:
+
+```nix
+vaultconnect.managed = {
+  server = "https://vault.example.org";
+  email = "user@example.org";
+  lockMinutes = 30;
+  blockedHosts = [ "example.com" ];
+};
+```
+
+Supported keys: `server`, `email`, `lockMinutes` (0–1440), `clipboardSeconds` (0–3600), `liveSync`, `debugLog`,
+`preferKeyUnlock`, `unlockOnStartup`, `blockedHosts`. Restart LibreWolf after a change (Firefox reads managed
+storage at start-up). `blockedHosts` is a union: policy entries cannot be removed in the settings page, and the
+user's own entries survive removing the policy.
+
+The per-user manifest is owned by the user (any program running as the user can change it, so it is a convenience,
+not a security boundary); the `3rdparty` policy is the enforced variant for managed installs.
+With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never
+writes managed values, so removing the policy restores the user's own settings.
+
+While the browser gives no definitive answer (managed storage still starting, or a read fails), new logins
+depend on whether this browser had a policy before (remembered in the extension's local storage): with one, they
+are refused instead of falling back to an unmanaged server; without one, they proceed as on any ordinary install
+and the policy is read again in the background. A successfully read, non-empty policy is also kept in browser
+session storage, so a restarted background worker preserves enforcement while a later read fails. A definitive
+empty answer (Chrome's `{}`, Firefox's "no manifest") means no policy and clears both.
+
+`blockedHosts` entries may be written with international characters; they are compared in the ASCII (punycode)
+form the browser uses for page addresses.
+
+Without home-manager, use a Firefox `policies.json`:
+
+```json
+{
+  "policies": {
+    "3rdparty": {
+      "Extensions": {
+        "{3f6d1a52-7c4e-4f0b-9a8e-5b2d6c1e9f47}": {
+          "server": "https://vault.example.org",
+          "lockMinutes": 30,
+          "blockedHosts": ["example.com"]
+        }
+      }
+    }
+  }
+}
+```
+
+Chromium reads the same values from its enterprise policy under `3rdparty.extensions.<chrome-extension-id>`
+(the store id, which differs from the Gecko id). Chrome validates the values against `managed-schema.json` and
+applies changes without a restart; Firefox does not need the schema.
+
+- **Linux:** a JSON file in `/etc/chromium/policies/managed/` (Chromium) or `/etc/opt/chrome/policies/managed/`
+  (Chrome), for example `vaultconnect.json`:
+
+  ```json
+  {
+    "3rdparty": {
+      "extensions": {
+        "<chrome-extension-id>": {
+          "server": "https://vault.example.org",
+          "lockMinutes": 30,
+          "blockedHosts": ["example.com"]
+        }
+      }
+    }
+  }
+  ```
+
+- **Windows** (group policy or registry): `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\<chrome-extension-id>\policy`,
+  one value per key (`server` as REG_SZ, `lockMinutes` as REG_DWORD); `blockedHosts` as a subkey with values
+  `1`, `2`, ... Microsoft Edge: `...\Policies\Microsoft\Edge\3rdparty\...`.
+- **macOS:** a configuration profile for `com.google.Chrome.extensions.<chrome-extension-id>` with the same keys.
 
 **2. Log in**
 
@@ -342,6 +429,7 @@ flowchart LR
 vaultconnect/
 ├── README.md  AGENTS.md  LICENSE
 ├── flake.nix            Nix package: XPI for LibreWolf and Chrome zip; Node 24, no npm
+├── managed-schema.json  managed-storage policy schema (Chrome validates it; Firefox ignores it)
 ├── manifest.json        one manifest for Chrome and Firefox (each ignores the other's keys)
 ├── _locales/<lang>/     all UI text (browser i18n)
 ├── icons/               toolbar icons (blue / grey / yellow), generated by tools/make-icons.py
@@ -379,6 +467,7 @@ vaultconnect/
 | `generator.js` | password generator | `crypto.getRandomValues` |
 | `match.js` | matches a site to stored URIs | `URL` |
 | `version.js` | API level shared by pages and background | |
+| `managed.js` | validates and merges managed (enterprise policy) settings | |
 | `env.js` | which browser VaultConnect runs in (for the few differences) | `navigator.userAgent` |
 
 **② `src/bg/`: background, the only place with extension privileges**
@@ -387,6 +476,7 @@ vaultconnect/
 |---|---|---|
 | `main.js` | message table, keyboard commands, auto-lock, start-up wiring | `runtime`, `commands`, `alarms` |
 | `store.js` | state, settings, sync, search index | `storage.local` (encrypted only), `storage.session` (keys, RAM) |
+| `managed.js` | cached `chrome.storage.managed` read, change notifications | `storage.managed` |
 | `items.js` | list, view, save, delete, fill | `tabs`, `scripting.executeScript` |
 | `organize.js` | folders (move, create, rename, delete), collections, moving into, out of and between organisations | via core |
 | `fill.js` | function injected to fill visible fields of the expected origin | DOM |
@@ -489,6 +579,7 @@ Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNEC
 | `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
 | `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
 | `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
+| `e2e-managed-firefox.mjs` | managed settings from a managed-storage manifest (the browser runs with a temporary `HOME`): enforced and read-only, off-list values shown, international blocked hosts, logins pinned to the managed server |
 | `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
 | `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |
 | `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries, soft key and Xvfb helpers |
