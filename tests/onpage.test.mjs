@@ -15,6 +15,7 @@ const registered = new Map();
 const badges = new Map();
 let badgeGate = null, badgeHeld = false, badgeStarted = null;
 let granted = true;
+let looks = []; // what each look at the tab after a submit sees (null: no look possible)
 globalThis.chrome = {
   storage: { local: store(local), session: { ...store(sess), setAccessLevel: async () => {} } },
   action: {
@@ -27,6 +28,7 @@ globalThis.chrome = {
   },
   permissions: { contains: async () => { await tick(); return granted; } },
   scripting: {
+    executeScript: async () => { await tick(); const l = looks.length ? looks.shift() : null; if (l === null) throw new Error('No frame'); return [{ result: l }]; },
     getRegisteredContentScripts: async ({ ids }) => { await tick(); return ids.filter((id) => registered.has(id)).map((id) => registered.get(id)); },
     registerContentScripts: async (scripts) => {
       await tick();
@@ -42,6 +44,8 @@ globalThis.chrome = {
 };
 
 const { syncContentScript, sweepPending, clearAllPending, pendingFor, pendingDraft, handlePageMessage } = await import('../src/bg/onpage.js');
+const { CONFIRM } = await import('../src/bg/loginresult.js');
+CONFIRM.pollMs = 1;
 const ALL = ['vaultconnect-page', 'vaultconnect-pk-page', 'vaultconnect-pk-bridge'];
 
 test('overlapping syncs register each script once', async () => {
@@ -137,4 +141,76 @@ test('clear wins over a concurrent pending read', async () => {
   };
   await Promise.all([pendingFor(4), clearAllPending()]);
   assert.deepEqual(Object.keys(sess.pending ?? {}), []);
+});
+
+// ---------- the "+" only after the login worked ----------
+const look = (password, original = true) => ({ ready: true, original, password });
+const settle = async () => { for (let i = 0; i < 60; i++) await tick(); };
+const submitOn = (tabId, password) => handlePageMessage({ type: 'page:submit', username: 'u', password },
+  { tab: { id: tabId }, frameId: 0, url: 'https://a.example/login', origin: 'https://a.example' });
+
+test('a submitted login is offered only once the login form is gone', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = {}; sess.candidates = {};
+  looks = [look(true), look(true), look(false, false), look(false, false)];
+  assert.equal((await submitOn(11, 'pw-1')).ok, true);
+  assert.equal(await pendingFor(11), null, 'nothing shown while the login is still running');
+  assert.notEqual(badges.get(11), '+');
+  await settle();
+  const p = await pendingFor(11);
+  assert.equal(p?.kind, 'unknown');
+  assert.equal(badges.get(11), '+');
+  assert.deepEqual(Object.keys(sess.candidates), []);
+  delete local.settings;
+});
+
+test('a login form shown again after the submit drops the capture', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = {}; sess.candidates = {};
+  looks = [look(true), look(true, false), look(true, false)];
+  await submitOn(12, 'wrong-pw');
+  await settle();
+  assert.equal(await pendingFor(12), null);
+  assert.deepEqual(Object.keys(sess.candidates), []);
+  assert.notEqual(badges.get(12), '+');
+  delete local.settings;
+});
+
+test('a new submit does not replace the save already shown until it is confirmed itself', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = { 13: { at: Date.now(), token: 'shown', host: 'a.example', origin: 'https://a.example', username: 'u', password: 'good', kind: 'add' } };
+  sess.candidates = {};
+  looks = [look(true), look(true, false), look(true, false)]; // the page's own second submit fails
+  await submitOn(13, 'bad');
+  await settle();
+  assert.equal((await pendingFor(13))?.token, 'shown');
+  assert.equal((await pendingDraft(13, 'shown')).password, 'good');
+  delete local.settings;
+});
+
+test('a lock while the result is awaited drops the candidate and offers nothing afterwards', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = {}; sess.candidates = {};
+  looks = [look(true), look(false, false), look(false, false)];
+  await submitOn(14, 'pw-2');
+  await clearAllPending();
+  await settle();
+  assert.deepEqual(Object.keys(sess.pending ?? {}), []);
+  assert.deepEqual(Object.keys(sess.candidates ?? {}), []);
+  delete local.settings;
+});
+
+test('no answer within the window drops the capture', async () => {
+  local.settings = { savePrompt: true };
+  sess.pending = {}; sess.candidates = {};
+  const win = CONFIRM.windowMs;
+  CONFIRM.windowMs = 30;
+  looks = Array.from({ length: 1000 }, () => look(true));
+  await submitOn(15, 'pw-3');
+  await new Promise((r) => setTimeout(r, 120));
+  CONFIRM.windowMs = win;
+  assert.equal(await pendingFor(15), null);
+  assert.deepEqual(Object.keys(sess.candidates), []);
+  looks = [];
+  delete local.settings;
 });

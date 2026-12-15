@@ -28,8 +28,30 @@ const cspPage = `<!doctype html><title>csp login</title><body style="margin:40px
 <br><button id=go type=submit style="width:120px;height:32px">Sign in</button></form>`;
 const srv = http.createServer((q, r) => {
   r.setHeader('content-type', 'text/html');
+  // A login form submitted by GET lands on a "signed in" page without a login form, unless the password starts with
+  // "wrong": then the login form comes back, as after a failed login.
+  const sent = new URL(q.url, 'http://fixture').searchParams;
+  const sentPw = sent.get('password') ?? sent.get('passwd');
+  if (sentPw && !sentPw.startsWith('wrong')) { r.end('<!doctype html><title>signed in</title><body>Signed in'); return; }
   const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
     <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  // A login without a form (single-page app) next to an unrelated password field in another section of the same app.
+  // Signing in replaces the app's content.
+  if (q.url.startsWith('/formless')) {
+    r.end(`<!doctype html><body style="margin:40px"><div id=app>
+      <div id=card><input id=u name=username style="width:300px;height:32px"><br>
+        <input id=p type=password name=password style="width:300px;height:32px"><br>
+        <button id=go type=button style="height:32px">Sign in</button></div>
+      <div id=other style="margin-top:20px"><input id=op type=password value="unrelated-pw" style="width:300px;height:32px"></div></div>
+      <script>document.getElementById('go').onclick = () => setTimeout(() => { document.getElementById('app').textContent = 'Signed in'; }, 300);</script>`);
+    return;
+  }
+  // A password field outside any form, next to a button that looks like a login button.
+  if (q.url.startsWith('/continue-outside-form')) {
+    r.end(`<!doctype html><body style="margin:40px"><input id=p type=password value="outside-pw" style="width:300px;height:32px">
+      <button id=go type=button style="height:32px">Continue</button></body>`);
+    return;
+  }
   // Attack pages (clickjacking / harvesting)
   if (q.url.startsWith('/jack-opacity')) { r.end(`<!doctype html><style>html{opacity:.02}</style><body style="margin:40px">${form}`); return; }
   if (q.url.startsWith('/jack-overlay')) {
@@ -174,7 +196,7 @@ const srv = http.createServer((q, r) => {
     return;
   }
   if (q.url.startsWith('/hidden-primary-filled')) {
-    r.end(`<!doctype html><body style="margin:40px"><form onsubmit="return false"><input id=u name=username style="width:300px;height:32px">
+    r.end(`<!doctype html><body style="margin:40px"><form onsubmit="this.hidden = true; return false"><input id=u name=username style="width:300px;height:32px">
       <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
       <input id=p name=passwd type=password value="hidden-old" style="display:none">
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
@@ -200,6 +222,15 @@ try {
   check('extension loaded', !!extId, extId);
 
   const msg = (s, type, payload = {}) => evalIn(s, `chrome.runtime.sendMessage(${JSON.stringify({ type, ...payload })})`);
+  // The "+" comes once the login form is gone: the background looks at the tab a few times after the submit.
+  const waitPending = async (s, pred, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const r = await msg(s, 'pending');
+      if (pred(r.data) || Date.now() > end) return r;
+      await new Promise((res) => setTimeout(res, 200));
+    }
+  };
 
   const opts = await open(`chrome-extension://${extId}/src/options/options.html`);
   check('options page renders i18n', (await evalIn(opts, `document.querySelector('h2').textContent`)) === 'Account');
@@ -546,11 +577,12 @@ try {
   const pg = await open(cspUrl);
   await cdp('Target.activateTarget', { targetId: pg.targetId });
   await new Promise((res) => setTimeout(res, 600));
-  const mouse = async (x, y) => {
+  const clickOn = async (s, x, y) => {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, pg.sessionId);
+      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, s.sessionId);
     }
   };
+  const mouse = (x, y) => clickOn(pg, x, y);
   // Username field focused: nothing until focus; key appears inside the field
   const rectOf = (id) => evalIn(pg, `(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
   const noUiBefore = await evalIn(pg, `!document.querySelector('vaultconnect-ui')`);
@@ -699,8 +731,7 @@ try {
     await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', true)`);
     const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
-    await new Promise((res) => setTimeout(res, 1200));
-    r = await msg(opts, 'pending');
+    r = await waitPending(opts, (d) => d?.kind === 'update');
     check('extra field: save prompt offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
     const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
     check('extra field: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
@@ -835,8 +866,7 @@ try {
     await evalIn(t, `(document.getElementById('u').value = 'hidden-view', document.getElementById('pin').value = 'p1n2', true)`);
     const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
-    await new Promise((res) => setTimeout(res, 1200));
-    r = await msg(opts, 'pending');
+    r = await waitPending(opts, (d) => d?.kind === 'add');
     check('hidden password: save prompt offered for the typed PIN login', r.data?.kind === 'add' && r.data.username === 'hidden-view', JSON.stringify(r.data ?? r.error));
     const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
     check('hidden password: the draft password is the visible PIN, not the hidden field', d.data?.password === 'p1n2', JSON.stringify(d.data ?? d.error));
@@ -932,7 +962,8 @@ try {
   await evalIn(pg, `document.getElementById('u').value = 'brand-new-user'; document.getElementById('p').value = 'brand-new-pw';`);
   let br = await rectOf('go');
   await mouse(br.left + 20, br.top + br.h / 2);
-  await new Promise((res) => setTimeout(res, 1200));
+  await cdp('Target.activateTarget', { targetId: pg.targetId });
+  await waitPending(opts, (d) => d?.kind === 'add');
   let tabId = await tabIdOf();
   const badge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`);
   check('save prompt: toolbar shows +', badge === '+', JSON.stringify(badge));
@@ -956,19 +987,64 @@ try {
   await msg(opts, 'pendingDismiss', { token: addToken });
   check('save prompt: dismiss clears the +', (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '');
 
+  // A Continue button outside any form must not capture the password field.
+  const outsideUrl = loginUrl.replace('/login', '/continue-outside-form');
+  const outside = await open(outsideUrl);
+  await cdp('Target.activateTarget', { targetId: outside.targetId });
+  await new Promise((res) => setTimeout(res, 600));
+  const go = await evalIn(outside, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+  await clickOn(outside, go.left + 10, go.top + go.h / 2);
+  await new Promise((res) => setTimeout(res, 1000));
+  const outsideTabId = await evalIn(opts, `chrome.tabs.query({}).then(ts => ts.find(t => t.url?.startsWith(${JSON.stringify(outsideUrl)}))?.id)`);
+  const outsideBadge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${outsideTabId} })`);
+  check('save prompt: a Continue button outside a form does not capture', outsideBadge === '', JSON.stringify({ badge: outsideBadge, tab: outsideTabId }));
+  await cdp('Target.closeTarget', { targetId: outside.targetId });
+
+  // A login without a form: captured from its own section only, offered once the app signed in.
+  {
+    const t = await open(loginUrl.replace('/login', '/formless'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 600));
+    await evalIn(t, `(document.getElementById('u').value = 'formless-user', document.getElementById('p').value = 'formless-pw', true)`);
+    const fb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    await clickOn(t, fb.left + 10, fb.top + fb.h / 2);
+    r = await waitPending(opts, (d) => d?.kind === 'add');
+    const fd = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('save prompt: a login without a form is taken from its own section (not the unrelated field)',
+      r.data?.username === 'formless-user' && fd.data?.password === 'formless-pw', JSON.stringify({ pending: r.data ?? r.error, draft: fd.data?.password ?? fd.error }));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A failed login (the login form comes back) offers nothing, and the capture is dropped right away.
+  const toLogin = async () => {
+    await evalIn(pg, `(location.href = ${JSON.stringify(cspUrl)}, true)`).catch(() => {});
+    await new Promise((res) => setTimeout(res, 800));
+    await cdp('Target.activateTarget', { targetId: pg.targetId });
+  };
+  await toLogin();
+  await evalIn(pg, `document.getElementById('u').value = 'key-user'; document.getElementById('p').value = 'wrong-pw';`);
+  br = await rectOf('go');
+  await mouse(br.left + 20, br.top + br.h / 2);
+  const candidates = () => evalIn(opts, `chrome.storage.session.get('candidates').then((s) => Object.keys(s.candidates ?? {}).length)`);
+  let waiting = 1;
+  for (let i = 0; i < 25 && waiting; i++) { await new Promise((res) => setTimeout(res, 200)); waiting = await candidates(); }
+  r = await msg(opts, 'pending');
+  check('save prompt: a failed login (form shown again) offers nothing and drops the capture early', waiting === 0 && r.ok && r.data === null
+    && (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '', JSON.stringify({ waiting, pending: r.data ?? r.error }));
+
   // Save prompt: changed password for an existing login -> update
-  await new Promise((res) => setTimeout(res, 500));
   await evalIn(pg, `document.getElementById('u').value = 'key-user'; document.getElementById('p').value = 'key-pw-2';`);
   br = await rectOf('go');
   await mouse(br.left + 20, br.top + br.h / 2);
-  await new Promise((res) => setTimeout(res, 1200));
   await cdp('Target.activateTarget', { targetId: pg.targetId });
-  r = await msg(opts, 'pending');
+  r = await waitPending(opts, (d) => d?.kind === 'update');
   check('save prompt: changed password offered as update', r.data?.kind === 'update' && r.data.id === keyItemId, JSON.stringify(r.data ?? r.error));
   const shown = r.data?.token;
   // The page swaps the pending entry after the popup showed it: the shown token no longer applies.
+  await toLogin();
   await evalIn(pg, `(document.getElementById('u').value = 'key-user', document.getElementById('p').value = 'swapped-by-page', document.getElementById('u').form.requestSubmit(document.getElementById('go')), true)`).catch(() => {});
-  await new Promise((res) => setTimeout(res, 1200));
+  await waitPending(opts, (d) => d && d.token !== shown);
   r = await msg(opts, 'pendingUpdate', { token: shown });
   const kept = (await msg(opts, 'secret', { id: keyItemId, field: 'password' })).data?.value;
   check('save prompt: entry swapped by the page after it was shown is not applied', !r.ok && /changed in the meantime/.test(r.error ?? '') && kept === 'key-pw', `${r.error ?? 'applied'} / ${kept}`);

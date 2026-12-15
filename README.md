@@ -342,6 +342,12 @@ Vaultwarden server you choose.
   held in memory and discarded when the browser closes.
 - Websites cannot access VaultConnect's pages. On-page features are opt-in; filling requires a genuine click on a
   visible list and only targets visible fields of the matching site.
+- The save prompt (the "+") takes a login only from the form it was typed in or, for a login without a form, from
+  the smallest section around its button that holds the password field (never the whole page, never a section that
+  also holds a form). It offers the login only once it worked: the login form is gone within 10 seconds (a new page
+  without one, or a single-page app removing it). A login form shown again after the submit means a failed login;
+  nothing is offered. These signals come from the page, so they only spare wrong prompts: saving or updating a login
+  always needs your click in the popup.
 - The server's key-derivation settings are checked against minimums and against previously seen values
   (downgrade protection).
 - The Vaultwarden server is trusted for organisations (organisation keys and shared items); VaultConnect does not
@@ -486,7 +492,7 @@ vaultconnect/
 | `organize.js` | folders (move, create, rename, delete), collections, moving into, out of and between organisations | via core |
 | `fill.js` | function injected to fill visible fields of the expected origin | DOM |
 | `live.js` | live sync via the notification hub | `WebSocket` |
-| `onpage.js` | registers the on-page script for allowed sites only; "+" saves | `scripting.registerContentScripts`, `permissions` |
+| `onpage.js`, `loginresult.js` | registers the on-page script for allowed sites only; "+" saves, offered once the login worked | `scripting.registerContentScripts`, `scripting.executeScript`, `permissions` |
 | `passkeys.js` | passkey requests from sites: checks origin/rpId, opens the confirm window, signs | `windows`, `tabs` |
 | `debug.js` | optional, redacted debug log | `storage.session` |
 | `auth.js` | login, two-step login, remember device, unlock, security keys, lock/logout | WebCrypto via core |
