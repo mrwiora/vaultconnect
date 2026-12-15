@@ -11,6 +11,7 @@
   const KEY_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg>';
   const CSS = `
     :host { all: initial; }
+    [hidden] { display: none !important; } /* .key sets display, which would otherwise win over the hidden attribute */
     .key { position: fixed; z-index: 2147483647; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; margin: 0;
       border: 0; border-radius: 6px; background: #175ddc; color: #fff; cursor: pointer; box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
     .key:hover { background: #1252c0; }
@@ -143,6 +144,7 @@
     const why = (r) => { console.warn(`[VaultConnect] fill blocked: ${r}`); return false; };
     if (!ev.isTrusted) return why('not a real user action');
     if (!menu?.isConnected) return why('list gone');
+    if (moving) return why('the field is moving');
     if (Date.now() - menuShownAt < MIN_SHOWN_MS) return why('clicked too soon after the list appeared');
     if (!menuVisible) return why('list is covered or made transparent by the page');
     if (menu.checkVisibility && !menu.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return why('list is hidden');
@@ -222,7 +224,7 @@
     if (!field || !keyBtn) return;
     const r = field.getBoundingClientRect();
     const visible = r.width >= 60 && r.height >= 18 && r.bottom > 0 && r.top < innerHeight;
-    keyBtn.hidden = !visible;
+    keyBtn.hidden = !visible || moving;
     if (!visible) { closeMenu(); return; }
     keyBtn.style.left = `${Math.round(r.right - 22 - 6)}px`;
     keyBtn.style.top = `${Math.round(r.top + (r.height - 22) / 2)}px`;
@@ -236,23 +238,38 @@
     }
   }
 
-  const onViewport = () => place();
+  const onViewport = () => { if (field) followField(); };
 
   // The field can move or change size without a scroll or resize event: a sign-in step sliding in with a CSS
   // animation (the field is focused while it still moves), a width transition, styles arriving late. While the key
   // is shown, follow the field frame by frame until it has not moved for FOLLOW_STILL frames (at most FOLLOW_MAX_MS).
-  const FOLLOW_STILL = 30, FOLLOW_MAX_MS = 5000;
-  let followFrame = 0, resizeObs = null;
+  // Our UI is only there for a field at rest: while it moves the key is hidden and an open list closes, so a page
+  // cannot slide the key or a list entry under a click meant for something else. The key shows again once the field
+  // has rested for REST_FRAMES frames; a field still moving after FOLLOW_MAX_MS keeps no key until the next change.
+  // Restarted by: showing the key, scroll, resize, the field's size (ResizeObserver), CSS animations and transitions,
+  // and changes to the page's attributes or content (MutationObserver).
+  const FOLLOW_STILL = 30, FOLLOW_MAX_MS = 5000, REST_FRAMES = 6;
+  let followFrame = 0, resizeObs = null, mutationObs = null, moving = false;
+  let lastAt = ''; // where the field was when last looked at: observers report a move only after it happened
+  const rectOf = (el) => { const r = el.getBoundingClientRect(); return `${r.left}|${r.top}|${r.width}|${r.height}`; };
   function followField() {
     cancelAnimationFrame(followFrame);
     if (!field) return;
     const end = performance.now() + FOLLOW_MAX_MS;
-    let last = '', still = 0;
+    let still = 0;
     const tick = (now) => {
       if (!field) return;
-      const r = field.getBoundingClientRect();
-      const at = `${r.left}|${r.top}|${r.width}|${r.height}`;
-      if (at !== last) { last = at; still = 0; place(); } else still++;
+      const at = rectOf(field);
+      if (at !== lastAt) {
+        lastAt = at;
+        still = 0;
+        moving = true;
+        closeMenu();
+        place();
+      } else if (++still >= REST_FRAMES && moving) {
+        moving = false;
+        place();
+      }
       if (still < FOLLOW_STILL && now < end) followFrame = requestAnimationFrame(tick);
     };
     followFrame = requestAnimationFrame(tick);
@@ -264,7 +281,8 @@
     ensureUi();
     field = el;
     kind = k;
-    keyBtn.hidden = false;
+    moving = true; // shown once the field has rested for REST_FRAMES frames
+    lastAt = rectOf(el);
     place();
     addEventListener('scroll', onViewport, { capture: true, passive: true });
     addEventListener('resize', onViewport, { passive: true });
@@ -272,6 +290,11 @@
     resizeObs?.disconnect();
     resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(onMotion) : null;
     resizeObs?.observe(el);
+    // Style, class and content changes move fields without any event (script-driven animations, a banner inserted
+    // above). Our own UI lives in a closed shadow root, which this does not see.
+    mutationObs?.disconnect();
+    mutationObs = new MutationObserver(onMotion);
+    mutationObs.observe(document.documentElement, { attributes: true, childList: true, subtree: true });
     followField();
   }
 
@@ -279,9 +302,12 @@
     closeMenu();
     if (keyBtn) keyBtn.hidden = true;
     field = null;
+    moving = false;
     cancelAnimationFrame(followFrame);
     resizeObs?.disconnect();
     resizeObs = null;
+    mutationObs?.disconnect();
+    mutationObs = null;
     removeEventListener('scroll', onViewport, { capture: true });
     removeEventListener('resize', onViewport);
     for (const t of MOTION) document.removeEventListener(t, onMotion, { capture: true });

@@ -521,13 +521,28 @@ try {
     const t = await newTab(`${base}/otp-slide`);
     await bidi('browsingContext.activate', { context: t });
     await sleep(600);
-    await evalIn(t, 'start()');
-    await sleep(1600);
+    // While the field slides in there is no key at all (our UI is only there for a field at rest).
+    const midHit = await evalIn(t, `(start(), new Promise((res) => setTimeout(() => { const r = document.getElementById('otc').getBoundingClientRect();
+      res(document.elementFromPoint(r.right - 17, r.top + r.height / 2)?.tagName); }, 250)))`);
+    check('on-page key: not shown while its field moves', midHit !== 'VAULTCONNECT-UI', JSON.stringify(midHit));
+    await sleep(1400)
     const kr = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { right: r.right, top: r.top, h: r.height, w: r.width }; })()`);
     const keyAt = await evalIn(t, `document.elementFromPoint(${kr.right - 17}, ${kr.top + kr.h / 2})?.tagName`);
     const keyOutside = await evalIn(t, `document.elementFromPoint(${kr.right + 12}, ${kr.top + kr.h / 2})?.tagName`);
     check('on-page key: follows a code field that slides in and widens after focus', kr.w >= 300 && keyAt === 'VAULTCONNECT-UI' && keyOutside !== 'VAULTCONNECT-UI',
       JSON.stringify({ kr, keyAt, keyOutside }));
+    // An open list closes when the page moves the field; the key comes back at the new place once it rests.
+    const kb = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { left: r.left, bottom: r.bottom }; })()`);
+    await click(t, kr.right - 17, kr.top + kr.h / 2);
+    await sleep(600)
+    const listOpen = await evalIn(t, `document.elementFromPoint(${kb.left + 60}, ${kb.bottom + 6 + 6 + 16})?.tagName`);
+    await evalIn(t, `(document.getElementById('step').style.marginTop = '60px', true)`);
+    await sleep(500)
+    const listAfter = await evalIn(t, `document.elementFromPoint(${kb.left + 60}, ${kb.bottom + 6 + 6 + 16})?.tagName`);
+    const kr2 = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { right: r.right, top: r.top, h: r.height }; })()`);
+    const keyMoved = await evalIn(t, `document.elementFromPoint(${kr2.right - 17}, ${kr2.top + kr2.h / 2})?.tagName`);
+    check('on-page key: an open list closes when the page moves the field, the key returns at rest',
+      listOpen === 'VAULTCONNECT-UI' && listAfter !== 'VAULTCONNECT-UI' && kr2.top > kr.top && keyMoved === 'VAULTCONNECT-UI', JSON.stringify({ listOpen, listAfter, keyMoved }));
     await bidi('browsingContext.close', { context: t });
   }
 
