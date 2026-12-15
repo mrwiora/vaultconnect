@@ -41,9 +41,10 @@ try {
     JSON.stringify({ lock: s.lockMinutes, clip: s.clipboardSeconds, live: s.liveSync }));
 
   // The settings page: managed controls disabled; a value the list does not offer is shown, not blank.
-  await ev(`location.reload(), true`).catch(() => {});
-  await browser.waitFor(opts, `document.readyState === 'complete' && document.getElementById('lock-minutes').options.length > 0
-    && document.getElementById('lock-minutes').disabled`, 8000);
+  // Reload, then wait for the new document (the old one is marked: right after reload() it may still answer).
+  await ev(`(window.__beforeReload = true, setTimeout(() => location.reload(), 0), true)`);
+  await browser.waitFor(opts, `!window.__beforeReload && document.readyState === 'complete'
+    && document.getElementById('lock-minutes').options.length > 0 && document.getElementById('lock-minutes').disabled`, 15000);
   const page = await ev(`(() => { const l = document.getElementById('lock-minutes'), c = document.getElementById('clip-seconds');
     return { lock: l.value, lockText: l.selectedOptions[0]?.textContent, lockOff: l.disabled, clip: c.value, clipOff: c.disabled,
       note: !document.getElementById('managed-note').hidden }; })()`);
