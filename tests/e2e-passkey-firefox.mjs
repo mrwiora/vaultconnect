@@ -108,7 +108,12 @@ try {
   const start = (call) => evalIn(rp, `(window.__out = null, (${call}).then((c) => { window.__out = { ok: (${SER})(c) }; },
     (e) => { window.__out = { err: e.name + ': ' + e.message }; }), true)`);
   const outcome = (ms) => waitFor(rp, 'window.__out', ms);
-  check('page script active (platform authenticator reported)', await evalIn(rp, 'PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()'));
+  check('page script active (platform authenticator reported)', await evalIn(rp, 'PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()') === true);
+  // The flows below use no userVerification ("preferred") with the setting off: user presence only, no UV flag.
+  // "Verify identity when a site prefers it" (on by default) is tested further down.
+  await msg('setSettings', { settings: { passkeyVerifyPreferred: false } });
+  const uvpaaOff = await evalIn(rp, 'PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()');
+  check('setting off: the page gets the browser\'s own answer (no verifying authenticator here)', uvpaaOff === false, String(uvpaaOff));
 
   const ch1 = challenge();
   await start(createCall(ch1));
@@ -238,6 +243,29 @@ try {
     check('removed passkey: VaultConnect no longer offers it (no window)', !(await passkeyWindow(2000)));
   }
 
+  // ---- no userVerification ("preferred") with "Verify identity when a site prefers it" on (the default) ----
+  await msg('setSettings', { settings: { passkeyVerifyPreferred: true } });
+  check('setting on: page sees a verifying platform authenticator',
+    await evalIn(rp, 'PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()') === true);
+  const prefCall = (ch) => createCall(ch).replace(JSON.stringify(RP_NAME), JSON.stringify(`${RP_NAME} preferred`))
+    .replace(bytesJs(USER_ID), bytesJs(b64u(Buffer.from('ff-pref-user'))));
+  await start(prefCall(challenge()));
+  win = await passkeyWindow();
+  check('uv preferred create: window asks for the master password', !!win && await evalIn(win,
+    `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
+  check('uv preferred create: nothing signed before the password', (await outcome(600)) == null);
+  if (win) {
+    await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
+    await evalIn(win, `(window.dispatchEvent(new Event('focus')), true)`).catch(() => {});
+    await waitFor(win, `!document.getElementById('choose').hidden`, 5000);
+    await waitFor(win, `!document.getElementById('ok').disabled`, 5000);
+    await evalIn(win, `document.getElementById('ok').click()`);
+  }
+  const c6 = await outcome(20000);
+  check('uv preferred create: page receives a credential', !!c6?.ok, c6?.err ?? '');
+  const ad6 = c6?.ok && cborDecode(Buffer.from(c6.ok.attestationObject, 'base64')).value.get('authData');
+  check('uv preferred create: UV flag set', ad6?.[32] === 0x5d, ad6 ? `0x${ad6[32].toString(16)}` : 'no authData');
+
   // ---- required user verification: wrong password, then a real confirmation ----
   const ch5 = challenge();
   await start(createUVCall(ch5));
@@ -246,8 +274,7 @@ try {
     `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
   if (win) {
     await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
-    await sleep(500);
-    const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+    const wrong = (await waitFor(win, `document.getElementById('err').textContent`, 8000)) ?? '';
     check('uv required create: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
     check('uv required create: nothing signed after wrong password', (await outcome(600)) == null);
     await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);
@@ -268,8 +295,7 @@ try {
       `!document.getElementById('uv').hidden && document.getElementById('choose').hidden`));
     if (win) {
       await evalIn(win, `(document.getElementById('uv-pw').value = 'wrong-password', document.getElementById('uv').requestSubmit(), true)`);
-      await sleep(500);
-      const wrong = await evalIn(win, `document.getElementById('err').textContent`);
+      const wrong = (await waitFor(win, `document.getElementById('err').textContent`, 8000)) ?? '';
       check('uv required get: wrong password refused', /wrong master password|not the key/i.test(wrong) && await evalIn(win, `document.getElementById('choose').hidden`), wrong);
       check('uv required get: nothing signed after wrong password', (await outcome(600)) == null);
       await evalIn(win, `(document.getElementById('uv-pw').value = ${JSON.stringify(password)}, document.getElementById('uv').requestSubmit(), true)`);

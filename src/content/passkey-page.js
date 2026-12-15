@@ -126,11 +126,16 @@
     return ask('get', o, options.signal).then((r) => settle(r, () => native.get(options), assertion));
   };
 
-  // Sites ask this before offering "create a passkey"; VaultConnect can create one.
+  // Sites ask this before offering "create a passkey". VaultConnect claims a user-verifying authenticator only
+  // while it really verifies (fresh master password / security key) also for "preferred" requests; otherwise,
+  // and whenever the extension does not answer, the browser's own answer stands.
   const PKC = window.PublicKeyCredential;
   if (PKC?.isUserVerifyingPlatformAuthenticatorAvailable) {
+    const nativeUvpaa = PKC.isUserVerifyingPlatformAuthenticatorAvailable.bind(PKC);
     Object.defineProperty(PKC, 'isUserVerifyingPlatformAuthenticatorAvailable', {
-      value: function isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(true); },
+      value: function isUserVerifyingPlatformAuthenticatorAvailable() {
+        return ask('uvpaa', {}).then((r) => (r?.result === 'uvpaa' && r.available === true ? true : nativeUvpaa()));
+      },
       configurable: true, writable: true,
     });
   }

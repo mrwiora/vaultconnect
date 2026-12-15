@@ -83,10 +83,20 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   for (const r of reqs.values()) if (r.tabId === tabId && origin !== r.origin) finish(r, NotAllowed);
 });
 
-/** Parse and check a create/get request from the page. Returns null when the browser should handle it.
- * Only userVerification: "required" asks for a fresh check. "preferred" deliberately stays UP-only:
- * a click on an already unlocked vault is not verification, and UV is never asserted without one. */
-function parseRequest(kind, o, host) {
+/**
+ * Does this request need a fresh identity check (master password or security key) before the UV flag is set?
+ * "required": always. "preferred" (also what a missing value means in WebAuthn): while the setting
+ * passkeyVerifyPreferred is on. "discouraged": never. Without a check UV is never asserted: a click on an
+ * already unlocked vault is user presence, not verification.
+ */
+export function needsUv(userVerification, settings) {
+  if (userVerification === 'required') return true;
+  if (userVerification === 'discouraged') return false;
+  return settings?.passkeyVerifyPreferred !== false;
+}
+
+/** Parse and check a create/get request from the page. Returns null when the browser should handle it. */
+function parseRequest(kind, o, host, settings) {
   const challenge = b64u(b64uField(o.challenge, 1024));
   const timeout = Math.min(MAX_TIMEOUT, Math.max(MIN_TIMEOUT, Number(o.timeout) || DEFAULT_TIMEOUT));
   if (kind === 'create') {
@@ -99,25 +109,28 @@ function parseRequest(kind, o, host) {
       kind, challenge, timeout, rpId, rpName: str(o.rp?.name) || rpId,
       user: { id: userId, name: str(o.user?.name), displayName: str(o.user?.displayName) },
       exclude: new Set(idList(o.excludeCredentials)), credProps: !!o.extensions?.credProps,
-      uvRequired: o.authenticatorSelection?.userVerification === 'required',
+      uvRequired: needsUv(o.authenticatorSelection?.userVerification, settings),
     };
   }
   const rpId = str(o.rpId) || host;
   if (!validRpId(rpId, host)) throw Object.assign(new Error('Invalid rpId'), { domName: 'SecurityError' });
   const allowList = idList(o.allowCredentials);
   return { kind, challenge, timeout, rpId, allow: allowList.length ? new Set(allowList) : null,
-    uvRequired: o.userVerification === 'required' };
+    uvRequired: needsUv(o.userVerification, settings) };
 }
 
-/** From the bridge content script: pk:create / pk:get. Resolves when the user has decided. */
+/** From the bridge content script: pk:create / pk:get / pk:uvpaa. create/get resolve when the user has decided. */
 export async function handlePasskeyMessage(msg, sender) {
   const s = await getSettings();
   const from = senderOrigin(sender);
   if (!s.passkeys || !from || s.blockedHosts.includes(from.host)) return FALLBACK;
+  // isUserVerifyingPlatformAuthenticatorAvailable(): claim a verifying authenticator only while VaultConnect
+  // really verifies the user for "preferred" requests too; otherwise the page asks the browser.
+  if (msg.type === 'pk:uvpaa') return s.passkeyVerifyPreferred !== false ? { result: 'uvpaa', available: true } : FALLBACK;
   const kind = msg.type === 'pk:create' ? 'create' : msg.type === 'pk:get' ? 'get' : null;
   if (!kind) throw new Error('Unknown request');
   let parsed;
-  try { parsed = parseRequest(kind, msg.options ?? {}, from.host); } catch (e) {
+  try { parsed = parseRequest(kind, msg.options ?? {}, from.host, s); } catch (e) {
     dlog('passkey', `${kind} refused`, { host: from.host, error: e.message });
     return { result: 'error', name: e.domName ?? 'NotAllowedError', message: e.message };
   }

@@ -44,6 +44,7 @@ async function refresh(passive = false) {
   $('passkeys').checked = s.passkeys && s.onPageGranted;
   $('unlock-startup').checked = !!s.unlockOnStartup;
   $('prefer-key').checked = s.preferKeyUnlock !== false;
+  $('passkey-verify-preferred').checked = s.passkeyVerifyPreferred !== false;
   renderGenerator(normalizeGenerator(s.generator));
   renderBlocked(s.blockedHosts);
   $('debug-log').checked = !!s.debugLog;
@@ -415,3 +416,4 @@ async function renderStats(st) {
 }
 
 $('prefer-key').onchange = () => send('setSettings', { settings: { preferKeyUnlock: $('prefer-key').checked } });
+$('passkey-verify-preferred').onchange = () => send('setSettings', { settings: { passkeyVerifyPreferred: $('passkey-verify-preferred').checked } });

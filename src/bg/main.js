@@ -68,6 +68,7 @@ async function setSettings({ settings: s = {} }) {
   if (Array.isArray(s.blockedHosts)) next.blockedHosts = s.blockedHosts.filter((h) => typeof h === 'string' && h.length < 254);
   if (typeof s.debugLog === 'boolean') next.debugLog = s.debugLog;
   if (typeof s.passkeys === 'boolean') next.passkeys = s.passkeys;
+  if (typeof s.passkeyVerifyPreferred === 'boolean') next.passkeyVerifyPreferred = s.passkeyVerifyPreferred;
   if (typeof s.unlockOnStartup === 'boolean') next.unlockOnStartup = s.unlockOnStartup;
   if (typeof s.preferKeyUnlock === 'boolean') next.preferKeyUnlock = s.preferKeyUnlock;
   if (s.generator && typeof s.generator === 'object') next.generator = normalizeGenerator(s.generator);
