@@ -80,14 +80,20 @@ inputs.vaultconnect.url = "path:/path/to/vaultconnect"; # or github:<fork>/vault
 inputs.vaultconnect.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
-With home-manager, the module puts the XPI into the LibreWolf profile and enables sideloading (plus disables
-signature checks while the XPI is unsigned):
+With home-manager, the module installs the XPI into LibreWolf (plus disables signature checks while the XPI is
+unsigned). `vaultconnect.installMethod` chooses how:
+
+- `policy` (default when home-manager installs LibreWolf itself): the enterprise policy `ExtensionSettings`
+  force-installs the XPI from the Nix store. No sideloading preference is changed; the user cannot remove it.
+- `profile` (default with `programs.librewolf.package = null`): the XPI goes into each profile's `extensions/`
+  directory, and `extensions.autoDisableScopes = 14` enables only that profile scope without asking. Add-ons placed
+  in the user, application or system scope still need the user's confirmation (`0` would enable all of them).
 
 ```nix
 imports = [ inputs.vaultconnect.homeModules.default ];
 
 programs.librewolf.enable = true;
-programs.librewolf.package = null; # keep a LibreWolf installed elsewhere
+programs.librewolf.package = null; # keep a LibreWolf installed elsewhere (then: installMethod "profile")
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
 ```
 
@@ -100,7 +106,7 @@ build, set `vaultconnect.allowUnsigned = false;` and install it through signing 
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
 in the profile's `extensions/` directory with `xpinstall.signatures.required = false` and
-`extensions.autoDisableScopes = 0`. `nix flake check` runs the unit tests and checks both packages.
+`extensions.autoDisableScopes = 14`, or with the `ExtensionSettings` policy. `nix flake check` runs the unit tests and checks both packages.
 
 **2. Log in**
 

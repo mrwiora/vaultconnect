@@ -151,10 +151,12 @@
                     and ([.permissions[] | select(. == "offscreen")] | length == 0)
                   ' manifest.json
 
-                  unzip -Z1 "$xpi" | grep -qx 'src/bg/main.js'
-                  unzip -Z1 "$xpi" | grep -qx '_locales/en/messages.json'
-                  unzip -Z1 "$xpi" | grep -q '^vendor/hash-wasm/argon2.umd.min.js$'
-                  if unzip -Z1 "$xpi" | grep -q '^src/offscreen/'; then
+                  # The listing in a file: `unzip | grep -q` fails with SIGPIPE under pipefail.
+                  unzip -Z1 "$xpi" > files
+                  grep -qx 'src/bg/main.js' files
+                  grep -qx '_locales/en/messages.json' files
+                  grep -q '^vendor/hash-wasm/argon2.umd.min.js$' files
+                  if grep -q '^src/offscreen/' files; then
                     echo "Chrome-only src/offscreen leaked into the XPI" >&2
                     exit 1
                   fi
@@ -181,7 +183,8 @@
                     and ([.permissions[] | select(. == "offscreen")] | length == 1)
                   ' manifest.json
 
-                  unzip -Z1 "$zip" | grep -q '^src/offscreen/'
+                  unzip -Z1 "$zip" > files
+                  grep -q '^src/offscreen/' files
 
                   touch $out
                 '';
@@ -191,9 +194,8 @@
               chmod -R u+w .
 
               export HOME="$TMPDIR"
-              # Node 24 no longer accepts a bare directory here; the project's
-              # `npm test` script still uses `node --test tests/`.
-              node --test tests/*.test.mjs
+              # Same as `npm test`: node's default discovery finds tests/*.test.mjs.
+              node --test
 
               touch $out
             '';
@@ -220,6 +222,15 @@
         let
           cfg = config.vaultconnect;
           package = self.packages.${pkgs.stdenv.hostPlatform.system}.vaultconnect-xpi;
+          # Home Manager wraps LibreWolf (and applies policies) only when it installs the package itself.
+          wrapped = config.programs.librewolf.package != null;
+          method =
+            if cfg.installMethod != "auto" then
+              cfg.installMethod
+            else if wrapped then
+              "policy"
+            else
+              "profile";
         in
         {
           options.vaultconnect = {
@@ -234,32 +245,71 @@
               '';
             };
 
+            installMethod = lib.mkOption {
+              type = lib.types.enum [
+                "auto"
+                "policy"
+                "profile"
+              ];
+              default = "auto";
+              description = ''
+                How the extension is installed.
+                - policy: enterprise policy ExtensionSettings (force_installed, the XPI from
+                  the Nix store). Needs Home Manager to wrap LibreWolf
+                  (programs.librewolf.package != null). No sideloading preference is changed,
+                  and the user cannot remove the extension.
+                - profile: the XPI in each profile's extensions directory. Sideloaded add-ons
+                  stay disabled until confirmed unless their scope is auto-enabled, so
+                  extensions.autoDisableScopes is set to 14: only the profile scope (1) is
+                  enabled without asking; user, application and system scopes still ask.
+                - auto: policy when Home Manager wraps LibreWolf, else profile.
+              '';
+            };
+
             profiles = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ "default" ];
-              description = "LibreWolf profiles that receive the VaultConnect extension.";
+              description = "LibreWolf profiles that receive the VaultConnect extension (installMethod = profile).";
             };
           };
 
-          config = lib.mkIf cfg.install {
-            assertions = [
+          config = lib.mkIf cfg.install (
+            lib.mkMerge [
               {
-                assertion = config.programs.librewolf.enable;
-                message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
+                assertions = [
+                  {
+                    assertion = config.programs.librewolf.enable;
+                    message = "vaultconnect.install requires programs.librewolf.enable = true (it manages LibreWolf profiles).";
+                  }
+                  {
+                    assertion = method != "policy" || wrapped;
+                    message = "vaultconnect.installMethod = \"policy\" requires Home Manager to wrap LibreWolf (programs.librewolf.package != null).";
+                  }
+                ];
               }
-            ];
 
-            # Profile-scope extensions need sideloading enabled; signature checks
-            # only have to be off while the XPI is unsigned.
-            programs.librewolf.settings = lib.mkMerge [
-              { "extensions.autoDisableScopes" = 0; }
-              (lib.mkIf cfg.allowUnsigned { "xpinstall.signatures.required" = false; })
-            ];
+              # Signature checks only have to be off while the XPI is unsigned.
+              (lib.mkIf cfg.allowUnsigned {
+                programs.librewolf.settings."xpinstall.signatures.required" = false;
+              })
 
-            programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
-              extensions.packages = [ package ];
-            });
-          };
+              (lib.mkIf (method == "policy") {
+                programs.librewolf.policies.ExtensionSettings.${extid} = {
+                  installation_mode = "force_installed";
+                  install_url = "file://${package}/vaultconnect.xpi";
+                };
+              })
+
+              (lib.mkIf (method == "profile") {
+                # Only the profile scope (1) is enabled without asking: Firefox's default is 15 (all
+                # scopes ask); 0 would silently enable add-ons dropped into any scope.
+                programs.librewolf.settings."extensions.autoDisableScopes" = 14;
+                programs.librewolf.profiles = lib.genAttrs cfg.profiles (_: {
+                  extensions.packages = [ package ];
+                });
+              })
+            ]
+          );
         };
     };
 }
