@@ -38,7 +38,6 @@ export async function launchChromium({ ext, profile, binary = process.argv[2] ??
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
   const attach = async (targetId) => ({ targetId, sessionId: (await cdp('Target.attachToTarget', { targetId, flatten: true })).sessionId });
-  const open = async (url) => { const s = await attach((await cdp('Target.createTarget', { url })).targetId); await sleep(800); return s; };
   const evalIn = async (s, expr) => {
     const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true }, s.sessionId);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
@@ -48,6 +47,14 @@ export async function launchChromium({ ext, profile, binary = process.argv[2] ??
   const waitFor = async (s, expr, ms = 15000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) { const v = await evalIn(s, expr).catch(() => null); if (v) return v; }
     return null;
+  };
+  // A new tab starts as about:blank: wait until the page itself has loaded (a busy machine can take longer than any
+  // fixed pause), then give content scripts a moment, as before.
+  const open = async (url) => {
+    const s = await attach((await cdp('Target.createTarget', { url })).targetId);
+    if (url !== 'about:blank') await waitFor(s, `location.href !== 'about:blank' && document.readyState === 'complete'`);
+    await sleep(800);
+    return s;
   };
   const targets = async () => (await cdp('Target.getTargets')).targetInfos;
   let extId = null;
