@@ -20,6 +20,10 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   const click = (sel) => evalIn(`(document.querySelector(${JSON.stringify(sel)}).click(), true)`);
   const typeName = (name) => evalIn(`(() => { const i = document.querySelector('.org-folder-input'); i.value = ${JSON.stringify(name)};
     i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()`);
+  const chips = (id) => `[...document.querySelectorAll(${JSON.stringify(`${row(id)} .chip`)})].map((c) => c.textContent)`;
+  /** The labels of an item once the page shows `want` (one of them), else what it shows: it redraws after the vault. */
+  const chipsOf = async (id, ...want) => (await waitFor(`(() => { const c = JSON.stringify(${chips(id)}); return ${JSON.stringify(want.map((w) => JSON.stringify(w)))}.includes(c) && c; })()`, 10000))
+    ?? JSON.stringify(await evalIn(chips(id)));
   const settled = () => waitFor(`!document.getElementById('org-main').hidden && document.querySelectorAll('#org-list .org-item').length > 0`, 15000);
 
   const login = await retryLogin(() => msg('login', { server, email, password }));
@@ -71,9 +75,8 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   const last = fillers.at(-1);
   await drag(row(last), nodeSel(`folder:${folder.id}`));
   check('drag from the bottom of a long list onto a folder', !!(await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then((r) => r.data.items.find((x) => x.id === ${JSON.stringify(last)})?.folderId === ${JSON.stringify(folder.id)})`, 10000)));
-  await settled();
-  const order = await evalIn(`[...document.querySelectorAll(${JSON.stringify(`${row(last)} .chip`)})].map((c) => c.textContent)`);
-  check('labels in the order folder, organisation', JSON.stringify(order) === JSON.stringify(['Trips', 'Personal']), JSON.stringify(order));
+  const order = await chipsOf(last, ['Trips', 'Personal']);
+  check('labels in the order folder, organisation', order === JSON.stringify(['Trips', 'Personal']), order);
 
   // Drag one item onto a folder
   await drag(row(hello.id), nodeSel(`folder:${folder.id}`));
@@ -96,11 +99,10 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   await click(`${row(orgItem)} .chip-x`);
   const cols = await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then((r) => { const c = r.data.items.find((x) => x.id === ${JSON.stringify(orgItem)})?.collectionIds ?? []; return c.length === 1 && c; })`, 10000);
   check('× on a collection label: removed, one left', Array.isArray(cols) && cols.length === 1, JSON.stringify(cols));
-  await settled();
-  const orgOrder = await evalIn(`[...document.querySelectorAll(${JSON.stringify(`${row(orgItem)} .chip`)})].map((c) => c.textContent)`);
-  check('labels in the order folder, collection, organisation', JSON.stringify(orgOrder) === JSON.stringify(['Trips', streaming.name, org.name]) || JSON.stringify(orgOrder) === JSON.stringify(['Trips', shared.name, org.name]), JSON.stringify(orgOrder));
-  await settled();
-  check('last collection has no ×', !(await evalIn(`!!document.querySelector(${JSON.stringify(`${row(orgItem)} .chip-x`)})`)));
+  const orgWant = [cols?.[0] === streaming.id ? streaming.name : shared.name];
+  const orgOrder = await chipsOf(orgItem, ['Trips', ...orgWant, org.name]);
+  check('labels in the order folder, collection, organisation', orgOrder === JSON.stringify(['Trips', ...orgWant, org.name]), orgOrder);
+  check('last collection has no ×', !!(await waitFor(`!document.querySelector(${JSON.stringify(`${row(orgItem)} .chip-x`)})`, 10000)));
 
   // Personal item onto a collection: asks first; Cancel changes nothing, OK moves it into the organisation
   await drag(row(seed.id), nodeSel(`col:${shared.id}`));
