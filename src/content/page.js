@@ -386,21 +386,39 @@
 
   // ---------- save detection ----------
   let lastSent = { pw: null, at: 0 };
-  function captureLogin(form) {
-    if (!(form instanceof HTMLFormElement)) return; // never document: only a real form may hold the login
-    const pws = pwFields(form).filter((p) => p.value);
+  // Where a login was typed: its form or, for a login without one, the smallest element around the button (or the
+  // field Enter was pressed in) that holds password fields. Never the whole page (body, html), and never an element
+  // that also holds a form: a password field elsewhere on the page is not part of this login.
+  function loginScope(from) {
+    const form = from.form ?? from.closest('form');
+    if (form) return form;
+    for (let el = from.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      const n = pwFields(el).length;
+      if (!n) continue;
+      return n <= 3 && !el.querySelector('form') ? el : null; // login, new + confirm, or current + new + confirm
+    }
+    return null;
+  }
+
+  function captureLogin(scope) {
+    if (!scope) return;
+    const pws = pwFields(scope).filter((p) => p.value);
     if (!pws.length) return;
     // Change-password forms: prefer the last field that is not the current password.
     const pw = [...pws].reverse().find((p) => (p.autocomplete || '').toLowerCase() !== 'current-password' && !/current|old/i.test(hintText(p))) ?? pws[0];
     if (lastSent.pw === pw.value && Date.now() - lastSent.at < 3000) return;
-    const inputs = [...form.querySelectorAll('input')].filter(usable);
+    const inputs = [...scope.querySelectorAll('input')].filter(usable);
     let user = null;
     for (let i = inputs.indexOf(pws[0]) - 1; i >= 0; i--) {
       const el = inputs[i];
       if ((classify(el) === 'username' || classify(el) === 'text') && el.value) { user = el.value; break; }
     }
     lastSent = { pw: pw.value, at: Date.now() };
-    ask('page:submit', { username: user, password: pw.value });
+    // Marks this document for the background's look after the submit (loginresult.js): a login form in another
+    // document is a new page, e.g. the form shown again after a failed login. Isolated world: the page cannot see it.
+    const doc = crypto.randomUUID();
+    window.__vaultconnectLoginDoc = doc;
+    ask('page:submit', { username: user, password: pw.value, doc });
   }
 
   document.addEventListener('submit', (e) => { if (e.isTrusted || e.submitter) captureLogin(e.target); }, true);
@@ -408,14 +426,10 @@
     if (!e.isTrusted) return;
     const b = e.target.closest?.('button, input[type=submit], [role=button]');
     if (!b) return;
-    const form = b.form ?? b.closest('form');
-    if (!form) return;
-    const isSubmit = b.type === 'submit' || /log ?in|sign ?in|anmeld|einlog|continue|next|weiter|submit|save|speichern|register/i.test(b.textContent ?? b.value ?? '');
-    if (isSubmit) captureLogin(form);
+    const isSubmit = (b.type === 'submit' && b.form) || /log ?in|sign ?in|anmeld|einlog|continue|next|weiter|submit|save|speichern|register/i.test(b.textContent ?? b.value ?? '');
+    if (isSubmit) captureLogin(loginScope(b));
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.form) {
-      captureLogin(e.target.form);
-    }
+    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement) captureLogin(loginScope(e.target));
   }, true);
 })();

@@ -24,6 +24,22 @@ const form = `<form action="/x"><input id=u name=username autocomplete=username 
   <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
 const srv = http.createServer((q, r) => {
   r.setHeader('content-type', 'text/html');
+  // A login form submitted by GET lands on a "signed in" page without a login form, unless the password starts with
+  // "wrong": then the login form comes back, as after a failed login.
+  const sent = new URL(q.url, 'http://fixture').searchParams;
+  const sentPw = sent.get('password') ?? sent.get('passwd');
+  if (sentPw && !sentPw.startsWith('wrong')) { r.end('<!doctype html><title>signed in</title><body>Signed in'); return; }
+  // A login without a form (single-page app) next to an unrelated password field in another section of the same app.
+  // Signing in replaces the app's content.
+  if (q.url.startsWith('/formless')) {
+    r.end(`<!doctype html><body style="margin:40px"><div id=app>
+      <div id=card><input id=u name=username style="width:300px;height:32px"><br>
+        <input id=p type=password name=password style="width:300px;height:32px"><br>
+        <button id=go type=button style="height:32px">Sign in</button></div>
+      <div id=other style="margin-top:20px"><input id=op type=password value="unrelated-pw" style="width:300px;height:32px"></div></div>
+      <script>document.getElementById('go').onclick = () => setTimeout(() => { document.getElementById('app').textContent = 'Signed in'; }, 300);</script>`);
+    return;
+  }
   if (q.url.startsWith('/jack-opacity')) { r.end(`<!doctype html><style>html{opacity:.02}</style><body style="margin:40px">${form}`); return; }
   if (q.url.startsWith('/jack-overlay')) {
     r.end(`<!doctype html><body style="margin:40px">${form}<div id=o popover=manual style="position:fixed;inset:0;width:100vw;height:100vh;margin:0;border:0;background:#fff;pointer-events:none;font:40px sans-serif">Click anywhere to win!</div><script>document.getElementById('o').showPopover()</script>`);
@@ -137,7 +153,8 @@ const srv = http.createServer((q, r) => {
       <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
     return;
   }
-  r.end(`<!doctype html><body style="margin:40px">${form}`);
+  // The login page: Enter submits it (a form with two fields submits on Enter only when it has a submit button).
+  r.end(`<!doctype html><body style="margin:40px">${form.replace('</form>', '<button>Sign in</button></form>')}`);
 }).listen(0, '127.0.0.1');
 await new Promise((r) => srv.once('listening', r));
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -157,6 +174,15 @@ try {
   const opts = inst.opts;
   void extUrl;
   const msg = (type, payload = {}) => evalIn(opts, `chrome.runtime.sendMessage(${JSON.stringify({ type, ...payload })})`);
+  // The "+" comes once the login form is gone: the background looks at the tab a few times after the submit.
+  const waitPending = async (pred, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const r = await msg('pending');
+      if (pred(r.data) || Date.now() > end) return r;
+      await sleep(200);
+    }
+  };
 
   let r = await msg('status');
   check('initial status: not configured', r?.ok && !r.data.configured, JSON.stringify(r)?.slice(0, 120));
@@ -470,11 +496,25 @@ try {
     await msg('fill', { id: efileId });
     await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', document.getElementById('p').focus(), true)`);
     await bidi('input.performActions', { context: t, actions: [{ type: 'key', id: 'kbd', actions: [{ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' }] }] });
-    await sleep(1200);
-    r = await msg('pending');
+    r = await waitPending((d) => d?.kind === 'update');
     check('save prompt: PIN form offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
     const d = await msg('pendingDraft', { token: r.data?.token });
     check('save prompt: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
+    await msg('pendingDismiss', { token: r.data?.token });
+    await bidi('browsingContext.close', { context: t });
+  }
+  // A login without a form: captured from its own section only, offered once the app signed in.
+  {
+    const t = await newTab(`${base}/formless`);
+    await bidi('browsingContext.activate', { context: t });
+    await sleep(400);
+    await evalIn(t, `(document.getElementById('u').value = 'formless-user', document.getElementById('p').value = 'formless-pw', true)`);
+    const fb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    await click(t, fb.left + 10, fb.top + fb.h / 2);
+    r = await waitPending((d) => d?.kind === 'add');
+    const fd = await msg('pendingDraft', { token: r.data?.token });
+    check('save prompt: a login without a form is taken from its own section (not the unrelated field)',
+      r.data?.username === 'formless-user' && fd.data?.password === 'formless-pw', JSON.stringify({ pending: r.data ?? r.error, draft: fd.data?.password ?? fd.error }));
     await msg('pendingDismiss', { token: r.data?.token });
     await bidi('browsingContext.close', { context: t });
   }
@@ -482,16 +522,25 @@ try {
   {
     const t = await newTab(`${base}/login`);
     await bidi('browsingContext.activate', { context: t });
-    await evalIn(t, `(document.getElementById('u').value = 'ff-user', document.getElementById('p').value = 'ff-pw-3', document.getElementById('p').focus(), true)`);
-    await bidi('input.performActions', { context: t, actions: [{ type: 'key', id: 'kbd', actions: [{ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' }] }] });
-    await sleep(1200);
+    const enter = () => bidi('input.performActions', { context: t, actions: [{ type: 'key', id: 'kbd', actions: [{ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' }] }] });
+    // A failed login (the login form comes back) offers nothing, and the capture is dropped right away.
+    await evalIn(t, `(document.getElementById('u').value = 'ff-user', document.getElementById('p').value = 'wrong-pw', document.getElementById('p').focus(), true)`);
+    await enter();
+    const candidates = () => evalIn(opts, `chrome.storage.session.get('candidates').then((s) => Object.keys(s.candidates ?? {}).length)`);
+    let waiting = 1;
+    for (let i = 0; i < 25 && waiting; i++) { await sleep(200); waiting = await candidates(); }
     r = await msg('pending');
+    check('save prompt: a failed login (form shown again) offers nothing and drops the capture early', waiting === 0 && r.ok && r.data === null, JSON.stringify({ waiting, pending: r.data ?? r.error }));
+    await evalIn(t, `(document.getElementById('u').value = 'ff-user', document.getElementById('p').value = 'ff-pw-3', document.getElementById('p').focus(), true)`);
+    await enter();
+    r = await waitPending((d) => d?.kind === 'update');
     check('save prompt: changed password offered as update', r.data?.kind === 'update' && r.data.id === itemId, JSON.stringify(r.data ?? r.error));
     const shown = r.data?.token;
     // The page swaps the pending entry by script after the popup showed it.
+    await bidi('browsingContext.navigate', { context: t, url: `${base}/login`, wait: 'complete' });
     await evalIn(t, `(() => { const f = document.getElementById('u').form, b = document.createElement('button'); f.append(b);
       document.getElementById('u').value = 'ff-user'; document.getElementById('p').value = 'swapped-by-page'; f.requestSubmit(b); return true; })()`).catch(() => {});
-    await sleep(1200);
+    await waitPending((d) => d && d.token !== shown);
     r = await msg('pendingUpdate', { token: shown });
     const kept = (await msg('secret', { id: itemId, field: 'password' })).data?.value;
     check('save prompt: entry swapped by the page after it was shown is not applied', !r.ok && kept === 'ff-pw-2', `${r.error ?? 'applied'} / ${kept}`);
