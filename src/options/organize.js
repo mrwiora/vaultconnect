@@ -117,47 +117,59 @@ function run(fn) {
   return queue;
 }
 
-/** Move `ids` to a target (folder or collection), asking first where that is needed. */
+/**
+ * Move `ids` to a target (folder or collection), asking first where that is needed. The selection is used up at
+ * once, not only when the server has answered: a drag right after must not carry it again. It comes back if the
+ * move is cancelled or fails.
+ */
 function apply(target, ids) {
+  const had = ids.filter((id) => selected.delete(id));
+  if (had.length) render();
   return run(async () => {
-    if (!allowed(target, ids)) return;
-    const n = ids.length;
-    if (target.kind === 'folder') {
-      await send('moveToFolder', { ids, folderId: target.id || null });
-      selected.clear();
-      status(target.id ? t('orgMovedFolder', n, folderName(target.id)) : t('orgNoFolderDone', n));
-      return;
+    let moved = false;
+    try { moved = await move(target, ids); } finally {
+      if (!moved) for (const id of had) if (byId(id)) selected.add(id);
     }
-    // Items that ask for the master password again: one confirmation for all of them.
-    const grantsFor = async () => {
-      const ask = ids.filter((id) => byId(id).reprompt);
-      return ask.length ? askReprompt({ ids: ask }, 'share') : {};
-    };
-    if (target.kind === 'personal') {
-      if (!(await confirmMoveOut(leaving(ids, null), t('orgPersonal')))) return;
-      const grants = await grantsFor();
-      if (!grants) return;
-      const r = await send('toPersonal', { ids, grants, confirmed: true });
-      selected.clear();
-      status(t('orgToPersonalDone', r.moved));
-      return;
-    }
-    const c = collection(target.id);
-    const out = leaving(ids, c.orgId);
-    if (!(await confirmMoveOut(out, c.orgName))) return;
-    const personal = ids.filter((id) => !byId(id).organizationId);
-    if (personal.length && !(await confirmDialog({
-      title: t('orgMoveTitle', c.orgName),
-      text: t('orgMoveText', personal.length, c.name, c.orgName),
-      note: t('orgMoveNote'),
-      ok: t('orgMoveOk', c.orgName),
-    }))) return;
-    const grants = await grantsFor();
-    if (!grants) return;
-    const r = await send('toCollection', { ids, collectionId: c.id, grants, confirmed: out.size > 0 });
-    selected.clear();
-    status(t('orgToCollectionDone', r.added + r.moved, `${c.orgName} › ${c.name}`));
   });
+}
+
+/** The move itself: true when done, false when not allowed or cancelled (throws when it failed). */
+async function move(target, ids) {
+  if (!allowed(target, ids)) return false;
+  const n = ids.length;
+  if (target.kind === 'folder') {
+    await send('moveToFolder', { ids, folderId: target.id || null });
+    status(target.id ? t('orgMovedFolder', n, folderName(target.id)) : t('orgNoFolderDone', n));
+    return true;
+  }
+  // Items that ask for the master password again: one confirmation for all of them.
+  const grantsFor = async () => {
+    const ask = ids.filter((id) => byId(id).reprompt);
+    return ask.length ? askReprompt({ ids: ask }, 'share') : {};
+  };
+  if (target.kind === 'personal') {
+    if (!(await confirmMoveOut(leaving(ids, null), t('orgPersonal')))) return false;
+    const grants = await grantsFor();
+    if (!grants) return false;
+    const r = await send('toPersonal', { ids, grants, confirmed: true });
+    status(t('orgToPersonalDone', r.moved));
+    return true;
+  }
+  const c = collection(target.id);
+  const out = leaving(ids, c.orgId);
+  if (!(await confirmMoveOut(out, c.orgName))) return false;
+  const personal = ids.filter((id) => !byId(id).organizationId);
+  if (personal.length && !(await confirmDialog({
+    title: t('orgMoveTitle', c.orgName),
+    text: t('orgMoveText', personal.length, c.name, c.orgName),
+    note: t('orgMoveNote'),
+    ok: t('orgMoveOk', c.orgName),
+  }))) return false;
+  const grants = await grantsFor();
+  if (!grants) return false;
+  const r = await send('toCollection', { ids, collectionId: c.id, grants, confirmed: out.size > 0 });
+  status(t('orgToCollectionDone', r.added + r.moved, `${c.orgName} › ${c.name}`));
+  return true;
 }
 
 // ---------- tree ----------
