@@ -48,6 +48,8 @@ test('rpId validation', () => {
   assert.ok(validRpId('example.com', 'login.example.com'));
   assert.ok(validRpId('localhost', 'localhost'));
   assert.ok(!validRpId('com', 'example.com'));
+  assert.ok(!validRpId('github.io', 'a.github.io'));
+  assert.ok(!validRpId('co.uk', 'x.co.uk'));
   assert.ok(!validRpId('ample.com', 'example.com'));
   assert.ok(!validRpId('other.com', 'example.com'));
   assert.ok(!validRpId('login.example.com', 'example.com'));
@@ -85,4 +87,12 @@ test('create + sign: attestation and assertion verify with the public key', asyn
   assert.equal(a.authData[32], Flags.UP | Flags.UV | Flags.BE | Flags.BS);
   assert.ok(verify('sha256', Buffer.concat([a.authData, cdHash]), pub, Buffer.from(a.signature)), 'DER signature verifies');
   assert.ok(!verify('sha256', Buffer.concat([a.authData, cdHash.map((x) => x ^ 1)]), pub, Buffer.from(a.signature)));
+});
+
+test('uv: false leaves the UV flag clear', async () => {
+  const rpId = 'example.com';
+  const c = await makeCredential({ rpId, clientDataHash: await sha256(clientDataJSON({ type: 'webauthn.create', challenge: 'abc', origin: 'https://example.com' })), uv: false });
+  assert.equal(c.authData[32], Flags.UP | Flags.BE | Flags.BS | Flags.AT);
+  const a = await getAssertion({ rpId, pkcs8: c.pkcs8, clientDataHash: await sha256(clientDataJSON({ type: 'webauthn.get', challenge: 'xyz', origin: 'https://example.com' })), counter: 0, uv: false });
+  assert.equal(a.authData[32], Flags.UP | Flags.BE | Flags.BS);
 });

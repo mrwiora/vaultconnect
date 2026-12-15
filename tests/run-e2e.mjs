@@ -21,7 +21,7 @@ import { localEnv, LOCAL_ENV } from './lib/common.mjs';
 // Suites with the software security key (tests/softkey) run one after the other at the end: browsers use every key
 // they see, so two at once would answer each other's requests. They skip themselves where the key cannot run.
 const EXCLUSIVE = ['softkey', 'softkey-firefox'];
-const ALL = ['chromium', 'firefox', 'startup', 'keyunlock-firefox', 'webauthn', 'webauthn-firefox', 'passkey', 'passkey-firefox', 'keyunlock', 'reprompt', 'reprompt-firefox', 'passwords-firefox', 'organize', 'organize-firefox', ...EXCLUSIVE];
+const ALL = ['chromium', 'firefox', 'managed-firefox', 'startup', 'keyunlock-firefox', 'webauthn', 'webauthn-firefox', 'passkey', 'passkey-firefox', 'keyunlock', 'reprompt', 'reprompt-firefox', 'passwords-firefox', 'organize', 'organize-firefox', ...EXCLUSIVE];
 const args = process.argv.slice(2);
 const remote = args.includes('--remote');
 const jobs = Math.max(1, Number(args.find((a) => a.startsWith('--jobs='))?.split('=')[1] ?? 4));

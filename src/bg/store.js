@@ -17,6 +17,8 @@ import { VaultwardenApi } from '../core/api.js';
 import { KeyRing } from '../core/account.js';
 import { SymmetricKey, decryptString, encrypt } from '../core/crypto.js';
 import { indexEntry, CipherType } from '../core/vault.js';
+import { mergeSettings, withoutManaged } from '../core/managed.js';
+import { getManagedSettings } from './managed.js';
 import { dlog } from './debug.js';
 import { DEFAULT_GENERATOR } from '../core/generator.js';
 
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   blockedHosts: [], // hosts where the key is never shown
   debugLog: false, // record background communication (no secrets), memory only
   passkeys: false, // offer VaultConnect when websites create or use passkeys
+  passkeyVerifyPreferred: true, // passkeys: a fresh master password / key check also when a site prefers it
   generator: DEFAULT_GENERATOR, // password generator: length and character sets
   preferKeyUnlock: true, // with a registered security key, the popup asks for it first
   unlockOnStartup: false, // open the unlock prompt when the browser starts
@@ -56,11 +59,25 @@ const listeners = new Set();
 export const onVaultChanged = (fn) => listeners.add(fn);
 
 export const getAccount = async () => (await local.get('account')).account ?? null;
-export const getSettings = async () => ({ ...DEFAULT_SETTINGS, ...(await local.get('settings')).settings });
+/** Settings as stored locally (the user's own values, without policy overrides). */
+export const getStoredSettings = async () => ({
+  ...DEFAULT_SETTINGS,
+  ...(await local.get('settings')).settings,
+});
+export const getSettings = async () => mergeSettings(
+  DEFAULT_SETTINGS,
+  (await local.get('settings')).settings,
+  await getManagedSettings(),
+);
+/**
+ * Writes a settings patch to storage.local. Managed scalar keys are dropped (the policy wins).
+ * blockedHosts is the user's personal list; the policy hosts are added back when settings are read.
+ */
 export async function patchSettings(patch) {
-  const next = { ...(await getSettings()), ...patch };
-  await local.set({ settings: next });
-  return next;
+  const clean = withoutManaged(patch, await getManagedSettings());
+  const stored = { ...(await getStoredSettings()), ...clean };
+  await local.set({ settings: stored });
+  return getSettings();
 }
 
 // ---------- secrets kept apart from the account ----------
@@ -128,7 +145,9 @@ export async function buildIndex(sync, userKey = state.ring?.userKey, generation
   for (const c of sync.ciphers ?? []) {
     if (c.type !== CipherType.Login || c.deletedDate) continue;
     try {
-      index.push(await indexEntry(c, ring));
+      const entry = await indexEntry(c, ring);
+      failures += entry.uriFailures;
+      index.push(entry);
       ciphers.set(c.id, c);
     } catch {
       failures++;

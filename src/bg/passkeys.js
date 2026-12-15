@@ -5,7 +5,8 @@
 
 import { openWindow } from '../ui/windows.js';
 import { state, getSettings, ensureRestored, writableCollections } from './store.js';
-import { useGrant, RepromptAction } from './reprompt.js';
+import { useGrant, issueUvGrant, useUvGrant, dropUvGrants, RepromptAction } from './reprompt.js';
+import { confirmIdentity } from './auth.js';
 import { decryptPasskeys } from '../core/vault.js';
 import { entryMatches } from '../core/match.js';
 import {
@@ -59,6 +60,7 @@ async function passkeysFor(rpId, allow = null) {
 function finish(req, response) {
   if (!reqs.has(req.id)) return;
   reqs.delete(req.id);
+  dropUvGrants(req.id);
   clearTimeout(req.timer);
   if (req.windowId != null) chrome.windows.remove(req.windowId).catch(() => {});
   dlog('passkey', `${req.kind} finished`, { result: response.result, name: response.name ?? null });
@@ -81,8 +83,20 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   for (const r of reqs.values()) if (r.tabId === tabId && origin !== r.origin) finish(r, NotAllowed);
 });
 
+/**
+ * Does this request need a fresh identity check (master password or security key) before the UV flag is set?
+ * "required": always. "preferred" (also what a missing value means in WebAuthn): while the setting
+ * passkeyVerifyPreferred is on. "discouraged": never. Without a check UV is never asserted: a click on an
+ * already unlocked vault is user presence, not verification.
+ */
+export function needsUv(userVerification, settings) {
+  if (userVerification === 'required') return true;
+  if (userVerification === 'discouraged') return false;
+  return settings?.passkeyVerifyPreferred !== false;
+}
+
 /** Parse and check a create/get request from the page. Returns null when the browser should handle it. */
-function parseRequest(kind, o, host) {
+function parseRequest(kind, o, host, settings) {
   const challenge = b64u(b64uField(o.challenge, 1024));
   const timeout = Math.min(MAX_TIMEOUT, Math.max(MIN_TIMEOUT, Number(o.timeout) || DEFAULT_TIMEOUT));
   if (kind === 'create') {
@@ -95,23 +109,28 @@ function parseRequest(kind, o, host) {
       kind, challenge, timeout, rpId, rpName: str(o.rp?.name) || rpId,
       user: { id: userId, name: str(o.user?.name), displayName: str(o.user?.displayName) },
       exclude: new Set(idList(o.excludeCredentials)), credProps: !!o.extensions?.credProps,
+      uvRequired: needsUv(o.authenticatorSelection?.userVerification, settings),
     };
   }
   const rpId = str(o.rpId) || host;
   if (!validRpId(rpId, host)) throw Object.assign(new Error('Invalid rpId'), { domName: 'SecurityError' });
   const allowList = idList(o.allowCredentials);
-  return { kind, challenge, timeout, rpId, allow: allowList.length ? new Set(allowList) : null };
+  return { kind, challenge, timeout, rpId, allow: allowList.length ? new Set(allowList) : null,
+    uvRequired: needsUv(o.userVerification, settings) };
 }
 
-/** From the bridge content script: pk:create / pk:get. Resolves when the user has decided. */
+/** From the bridge content script: pk:create / pk:get / pk:uvpaa. create/get resolve when the user has decided. */
 export async function handlePasskeyMessage(msg, sender) {
   const s = await getSettings();
   const from = senderOrigin(sender);
   if (!s.passkeys || !from || s.blockedHosts.includes(from.host)) return FALLBACK;
+  // isUserVerifyingPlatformAuthenticatorAvailable(): claim a verifying authenticator only while VaultConnect
+  // really verifies the user for "preferred" requests too; otherwise the page asks the browser.
+  if (msg.type === 'pk:uvpaa') return s.passkeyVerifyPreferred !== false ? { result: 'uvpaa', available: true } : FALLBACK;
   const kind = msg.type === 'pk:create' ? 'create' : msg.type === 'pk:get' ? 'get' : null;
   if (!kind) throw new Error('Unknown request');
   let parsed;
-  try { parsed = parseRequest(kind, msg.options ?? {}, from.host); } catch (e) {
+  try { parsed = parseRequest(kind, msg.options ?? {}, from.host, s); } catch (e) {
     dlog('passkey', `${kind} refused`, { host: from.host, error: e.message });
     return { result: 'error', name: e.domName ?? 'NotAllowedError', message: e.message };
   }
@@ -159,7 +178,8 @@ export const passkeyWindowHandlers = {
   /** What the window shows. Works while locked (then only origin and kind). */
   async pkInfo({ req: id }) {
     const r = getReq(id);
-    const base = { kind: r.kind, origin: r.origin, host: r.host, rpId: r.rpId, rpName: r.rpName ?? null, user: r.user ?? null };
+    const base = { kind: r.kind, origin: r.origin, host: r.host, rpId: r.rpId, rpName: r.rpName ?? null, user: r.user ?? null,
+      uvRequired: !!r.uvRequired };
     if (!(await ensureRestored())) return { ...base, locked: true };
     if (r.kind === 'get') return { ...base, passkeys: await passkeysFor(r.rpId, r.allow) };
     const existing = r.exclude.size ? await passkeysFor(r.rpId, r.exclude) : [];
@@ -170,16 +190,27 @@ export const passkeyWindowHandlers = {
     return { ...base, existing: existing.length > 0, targets, newOwner: newItemOwner(await getSettings()).ownerName };
   },
 
+  /** A fresh master-password / security-key check for a UV-required request; returns a one-time grant. */
+  async pkUvConfirm({ req: id, password, keyAnswer }) {
+    const r = getReq(id);
+    if (!r.uvRequired) return { grant: null };
+    if (!(await confirmIdentity({ password, keyAnswer }))) throw new Error('That is not the key of this vault');
+    // The request may have timed out, been aborted or navigated away while the password/key was checked.
+    if (reqs.get(r.id) !== r) throw new Error('This request has ended');
+    return { grant: issueUvGrant(r.id) };
+  },
+
   /** Create the passkey, save it to the vault, then answer the site. target: 'new' or an item id. */
-  async pkCreate({ req: id, target }) {
+  async pkCreate({ req: id, target, uvGrant }) {
     const r = getReq(id);
     if (r.kind !== 'create') throw new Error('Wrong request');
+    if (r.uvRequired) useUvGrant(r.id, uvGrant);
     if (r.exclude.size && (await passkeysFor(r.rpId, r.exclude)).length) {
       finish(r, { result: 'error', name: 'InvalidStateError', message: 'A passkey for this account is already stored.' });
       return { ok: true };
     }
     const cd = clientDataJSON({ type: 'webauthn.create', challenge: r.challenge, origin: r.origin });
-    const made = await makeCredential({ rpId: r.rpId, clientDataHash: await sha256(cd), uv: true });
+    const made = await makeCredential({ rpId: r.rpId, clientDataHash: await sha256(cd), uv: r.uvRequired });
     const passkey = {
       credentialId: credentialIdToStored(made.credentialId), keyType: 'public-key', keyAlgorithm: 'ECDSA', keyCurve: 'P-256',
       keyValue: b64u(made.pkcs8), rpId: r.rpId, rpName: r.rpName, userHandle: r.user.id, userName: r.user.name,
@@ -207,9 +238,10 @@ export const passkeyWindowHandlers = {
   },
 
   /** Sign in with a chosen passkey. */
-  async pkGet({ req: id, cipherId, index, grant }) {
+  async pkGet({ req: id, cipherId, index, grant, uvGrant }) {
     const r = getReq(id);
     if (r.kind !== 'get') throw new Error('Wrong request');
+    if (r.uvRequired) useUvGrant(r.id, uvGrant);
     useGrant(cipherId, RepromptAction.Passkey, grant); // items that ask for the master password again
     const { c } = entry(cipherId);
     const p = (await decryptPasskeys(c, state.ring))[index];
@@ -219,7 +251,7 @@ export const passkeyWindowHandlers = {
     const stored = Number.parseInt(p.counter ?? '0', 10) || 0;
     const counter = stored > 0 ? stored + 1 : 0; // synced passkeys keep 0; imported ones with a counter count up
     const key = fromB64u(String(p.keyValue).replace(/\+/g, '-').replace(/\//g, '_'));
-    const a = await getAssertion({ rpId: r.rpId, pkcs8: key, clientDataHash: await sha256(cd), counter, uv: true });
+    const a = await getAssertion({ rpId: r.rpId, pkcs8: key, clientDataHash: await sha256(cd), counter, uv: r.uvRequired });
     if (counter) {
       await save({ id: cipherId, item: await item({ id: cipherId }) }, { passkeyCounter: { index, counter } })
         .catch((e) => dlog('passkey', 'counter update failed', { error: e.message }));
@@ -237,4 +269,4 @@ export const passkeyWindowHandlers = {
   async pkPing({ req: id }) { getReq(id); return { ok: true }; }, // keeps the background awake while the window is open
 };
 
-export const PASSKEY_NEEDS_UNLOCK = ['pkCreate', 'pkGet'];
+export const PASSKEY_NEEDS_UNLOCK = ['pkUvConfirm', 'pkCreate', 'pkGet'];

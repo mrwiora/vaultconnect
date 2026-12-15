@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SymmetricKey, encrypt, decrypt, decryptString, randomBytes } from '../src/core/crypto.js';
-import { encryptForShare, encryptPasskey, encryptLoginUpdate, passkeyInfo } from '../src/core/vault.js';
+import { SymmetricKey, encrypt, decrypt, decryptString, randomBytes, b64encode } from '../src/core/crypto.js';
+import { encryptForShare, encryptPasskey, encryptLoginUpdate, passkeyInfo, loginFillSecrets, indexEntry } from '../src/core/vault.js';
 
 const key = () => SymmetricKey.fromBytes(randomBytes(64));
 
@@ -64,4 +64,70 @@ test('passkey details leave out the private key; removing one keeps the others a
   assert.equal(kept.login.fido2Credentials, cipher.login.fido2Credentials, 'nothing marked: unchanged');
 
   await assert.rejects(encryptLoginUpdate(cipher, { ...item, removePasskeys: ['gone'] }, ring, { userId: 'u1' }), /no longer stored/);
+});
+
+test('fill decryption takes only text and hidden fields, no notes, and nothing for hidden passwords', async () => {
+  const k = key();
+  const long = 'k'.repeat(3000);
+  const ring = { cipherKey: async () => k };
+  const cipher = {
+    id: 'c9', type: 1, name: await encrypt('Bank', k), notes: await encrypt('a note', k),
+    login: { username: await encrypt('alice', k), password: await encrypt('pw', k), totp: await encrypt('JBSWY3DPEHPK3PXP', k), uris: [] },
+    fields: [
+      { type: 0, name: await encrypt('pin', k), value: await encrypt('4821', k) },
+      { type: 1, name: await encrypt('long', k), value: await encrypt(long, k) },
+      { type: 2, name: await encrypt('bool', k), value: await encrypt('true', k) },
+      { type: 3, name: await encrypt('linked', k), value: await encrypt('x', k) },
+    ],
+  };
+  const s = await loginFillSecrets(cipher, ring);
+  assert.equal(s.username, 'alice');
+  assert.equal(s.password, 'pw');
+  assert.equal(s.totp, 'JBSWY3DPEHPK3PXP');
+  assert.deepEqual(s.fields, [{ name: 'pin', value: '4821' }, { name: 'long', value: long }], 'long values stay intact');
+  assert.equal('notes' in s, false, 'notes are not decrypted for a fill');
+
+  const hidden = await loginFillSecrets({ ...cipher, viewPassword: false }, ring);
+  assert.equal(hidden.password, null);
+  assert.deepEqual(hidden.fields, [], 'no custom field is decrypted when passwords are hidden');
+  assert.equal(hidden.username, 'alice');
+});
+
+test('indexing drops a URI whose checksum does not match', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const checksum = async (uri) => b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uri))));
+  assert.equal(await checksum('https://test.com'), 'OWk2vQvwYD1nhLZdA+ltrpBWbDa2JmHyjUEWxRZSS8w='); // Bitwarden SDK vector
+  const cipher = {
+    id: 'c1', type: 1, name: await encrypt('https://evil.example', k),
+    login: { uris: [
+      { uri: await encrypt('https://bank.example', k), uriChecksum: await encrypt(await checksum('https://bank.example'), k), match: null },
+      { uri: await encrypt('https://evil.example', k), uriChecksum: await encrypt(await checksum('https://bank.example'), k), match: null },
+    ] },
+  };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, [{ uri: 'https://bank.example', match: null }]);
+  assert.equal(entry.uriFailures, 1);
+});
+
+test('indexing keeps a URI without a checksum for legacy items', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const cipher = { id: 'c2', type: 1, name: await encrypt('Bank', k), login: { uris: [
+    { uri: await encrypt('https://bank.example', k), match: null },
+  ] } };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, [{ uri: 'https://bank.example', match: null }]);
+  assert.equal(entry.uriFailures, 0);
+});
+
+test('modern items require a URI checksum', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const cipher = { id: 'c3', type: 1, key: '2.item-key', name: await encrypt('Bank', k), login: { uris: [
+    { uri: await encrypt('https://bank.example', k), match: null },
+  ] } };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, []);
+  assert.equal(entry.uriFailures, 1);
 });

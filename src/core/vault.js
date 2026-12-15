@@ -14,9 +14,30 @@ const PASSWORD_HISTORY_MAX = 5;
 const dec = (s, key) => (s ? decryptString(s, key) : Promise.resolve(null));
 const enc = (v, key) => (v ? encrypt(v, key) : Promise.resolve(null));
 
+const uriChecksum = async (uri) =>
+  b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(uri))));
+
 /** Decrypt only what search and URL matching need. */
 export async function indexEntry(cipher, ring) {
   const key = await ring.cipherKey(cipher);
+  // Modern items have a per-item key; Bitwarden clients write uriChecksum for every URI there. Treat a
+  // missing checksum as tampering for them. Legacy items without a per-item key may predate checksums.
+  // The checksum covers the URI text only: `match` and legacy whole-pair swaps remain unauthenticated.
+  const requireChecksum = !!cipher.key;
+  let uriFailures = 0;
+  const uris = cipher.type === CipherType.Login
+    ? (await Promise.all((cipher.login?.uris ?? []).map(async (u) => {
+        const uri = await dec(u.uri, key);
+        if (u.uriChecksum) {
+          const checksum = await dec(u.uriChecksum, key);
+          if (checksum !== await uriChecksum(uri)) { uriFailures++; return null; }
+        } else if (requireChecksum) {
+          uriFailures++;
+          return null;
+        }
+        return { uri, match: u.match ?? null };
+      }))).filter(Boolean)
+    : [];
   return {
     id: cipher.id,
     type: cipher.type,
@@ -30,9 +51,8 @@ export async function indexEntry(cipher, ring) {
     hidePasswords: cipher.viewPassword === false,
     reprompt: cipher.reprompt ?? 0,
     name: await dec(cipher.name, key),
-    uris: cipher.type === CipherType.Login
-      ? await Promise.all((cipher.login?.uris ?? []).map(async (u) => ({ uri: await dec(u.uri, key), match: u.match ?? null })))
-      : [],
+    uris,
+    uriFailures,
     hasTotp: !!cipher.login?.totp,
     passkeys: cipher.login?.fido2Credentials?.length ?? 0,
   };
@@ -49,6 +69,37 @@ export async function loginSecrets(cipher, ring) {
     notes: await dec(cipher.notes, key),
     fields: await Promise.all((cipher.fields ?? []).map(async (f) => ({ type: f.type, name: await dec(f.name, key), value: await dec(f.value, key) }))),
   };
+}
+
+/**
+ * Decrypt only what a fill needs: no notes, and only the text/hidden custom fields (their type is not encrypted,
+ * so discarded ones are never decrypted). Items whose passwords are hidden for this user decrypt neither the
+ * password nor any custom field.
+ */
+export async function loginFillSecrets(cipher, ring) {
+  const key = await ring.cipherKey(cipher);
+  const l = cipher.login ?? {};
+  const hidden = cipher.viewPassword === false;
+  return {
+    username: await dec(l.username, key),
+    password: hidden ? null : await dec(l.password, key),
+    totp: await dec(l.totp, key),
+    fields: hidden ? [] : await Promise.all((cipher.fields ?? [])
+      .filter((f) => f.type === 0 || f.type === 1)
+      .map(async (f) => ({ name: await dec(f.name, key), value: await dec(f.value, key) }))),
+  };
+}
+
+/**
+ * The custom fields a fill may send to the page: those whose name equals (case-insensitive, trimmed) one of the
+ * id / name attributes the page reported for its extra secret fields. Anything else stays in the background.
+ * @param {{name: string, value: string}[]} fields text/hidden custom fields of the login
+ * @param {unknown} keys lowercased id / name attributes from the page (untrusted)
+ */
+export function selectCustomFields(fields, keys) {
+  if (!Array.isArray(keys) || !keys.length) return [];
+  const wanted = new Set(keys.filter((k) => typeof k === 'string' && k.length <= 256).slice(0, 6));
+  return fields.filter((f) => wanted.has(String(f.name).trim().toLowerCase()));
 }
 
 // ---------- passkeys (login.fido2Credentials, Bitwarden format; every field but creationDate encrypted) ----------
@@ -113,7 +164,7 @@ async function encryptUris(uris, key) {
     const uri = String(u.uri ?? '').trim();
     if (!uri) continue;
     // Bitwarden clients verify this checksum (encrypted base64 SHA-256 of the URI).
-    const checksum = b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(uri))));
+    const checksum = await uriChecksum(uri);
     out.push({ uri: await encrypt(uri, key), uriChecksum: await encrypt(checksum, key), match: u.match ?? null });
   }
   return out;
