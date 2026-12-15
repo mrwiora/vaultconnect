@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SymmetricKey, encrypt, decrypt, decryptString, randomBytes } from '../src/core/crypto.js';
-import { encryptForShare, encryptPasskey, encryptLoginUpdate, passkeyInfo, loginFillSecrets } from '../src/core/vault.js';
+import { SymmetricKey, encrypt, decrypt, decryptString, randomBytes, b64encode } from '../src/core/crypto.js';
+import { encryptForShare, encryptPasskey, encryptLoginUpdate, passkeyInfo, loginFillSecrets, indexEntry } from '../src/core/vault.js';
 
 const key = () => SymmetricKey.fromBytes(randomBytes(64));
 
@@ -91,4 +91,43 @@ test('fill decryption takes only text and hidden fields, no notes, and nothing f
   assert.equal(hidden.password, null);
   assert.deepEqual(hidden.fields, [], 'no custom field is decrypted when passwords are hidden');
   assert.equal(hidden.username, 'alice');
+});
+
+test('indexing drops a URI whose checksum does not match', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const checksum = async (uri) => b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uri))));
+  assert.equal(await checksum('https://test.com'), 'OWk2vQvwYD1nhLZdA+ltrpBWbDa2JmHyjUEWxRZSS8w='); // Bitwarden SDK vector
+  const cipher = {
+    id: 'c1', type: 1, name: await encrypt('https://evil.example', k),
+    login: { uris: [
+      { uri: await encrypt('https://bank.example', k), uriChecksum: await encrypt(await checksum('https://bank.example'), k), match: null },
+      { uri: await encrypt('https://evil.example', k), uriChecksum: await encrypt(await checksum('https://bank.example'), k), match: null },
+    ] },
+  };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, [{ uri: 'https://bank.example', match: null }]);
+  assert.equal(entry.uriFailures, 1);
+});
+
+test('indexing keeps a URI without a checksum for legacy items', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const cipher = { id: 'c2', type: 1, name: await encrypt('Bank', k), login: { uris: [
+    { uri: await encrypt('https://bank.example', k), match: null },
+  ] } };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, [{ uri: 'https://bank.example', match: null }]);
+  assert.equal(entry.uriFailures, 0);
+});
+
+test('modern items require a URI checksum', async () => {
+  const k = key();
+  const ring = { cipherKey: async () => k };
+  const cipher = { id: 'c3', type: 1, key: '2.item-key', name: await encrypt('Bank', k), login: { uris: [
+    { uri: await encrypt('https://bank.example', k), match: null },
+  ] } };
+  const entry = await indexEntry(cipher, ring);
+  assert.deepEqual(entry.uris, []);
+  assert.equal(entry.uriFailures, 1);
 });
