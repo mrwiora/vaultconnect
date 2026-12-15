@@ -35,6 +35,19 @@ const srv = http.createServer((q, r) => {
   if (sentPw && !sentPw.startsWith('wrong')) { r.end('<!doctype html><title>signed in</title><body>Signed in'); return; }
   const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
     <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  // A sign-in step sliding in (as Microsoft's sign-in does) whose code field is focused while it still moves and
+  // widens once its styles apply.
+  if (q.url.startsWith('/otp-slide')) {
+    r.end(`<!doctype html><style>
+      @keyframes slide { from { transform: translateX(260px) } to { transform: none } }
+      #step.in { animation: slide 700ms ease-out both }
+      #otc { width: 90px; height: 32px; transition: width 500ms 300ms }
+      #otc.wide { width: 300px }</style>
+      <body style="margin:40px"><form><div id=step><input id=otc name=otc autocomplete=one-time-code inputmode=numeric maxlength=6></div></form>
+      <script>window.start = () => { const c = document.getElementById('otc');
+        document.getElementById('step').classList.add('in'); c.classList.add('wide'); c.focus(); };</script>`);
+    return;
+  }
   // A login without a form (single-page app) next to an unrelated password field in another section of the same app.
   // Signing in replaces the app's content.
   if (q.url.startsWith('/formless')) {
@@ -999,6 +1012,21 @@ try {
   const outsideBadge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${outsideTabId} })`);
   check('save prompt: a Continue button outside a form does not capture', outsideBadge === '', JSON.stringify({ badge: outsideBadge, tab: outsideTabId }));
   await cdp('Target.closeTarget', { targetId: outside.targetId });
+
+  // The key stays at the end of a field that moves and resizes after it was focused (no scroll or resize event).
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-slide'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 600));
+    await evalIn(t, 'start()');
+    await new Promise((res) => setTimeout(res, 1600));
+    const kr = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { right: r.right, top: r.top, h: r.height, w: r.width }; })()`);
+    const keyAt = await evalIn(t, `document.elementFromPoint(${kr.right - 17}, ${kr.top + kr.h / 2})?.tagName`);
+    const keyOutside = await evalIn(t, `document.elementFromPoint(${kr.right + 12}, ${kr.top + kr.h / 2})?.tagName`);
+    check('on-page key: follows a code field that slides in and widens after focus', kr.w >= 300 && keyAt === 'VAULTCONNECT-UI' && keyOutside !== 'VAULTCONNECT-UI',
+      JSON.stringify({ kr, keyAt, keyOutside }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
 
   // A login without a form: captured from its own section only, offered once the app signed in.
   {

@@ -237,6 +237,29 @@
   }
 
   const onViewport = () => place();
+
+  // The field can move or change size without a scroll or resize event: a sign-in step sliding in with a CSS
+  // animation (the field is focused while it still moves), a width transition, styles arriving late. While the key
+  // is shown, follow the field frame by frame until it has not moved for FOLLOW_STILL frames (at most FOLLOW_MAX_MS).
+  const FOLLOW_STILL = 30, FOLLOW_MAX_MS = 5000;
+  let followFrame = 0, resizeObs = null;
+  function followField() {
+    cancelAnimationFrame(followFrame);
+    if (!field) return;
+    const end = performance.now() + FOLLOW_MAX_MS;
+    let last = '', still = 0;
+    const tick = (now) => {
+      if (!field) return;
+      const r = field.getBoundingClientRect();
+      const at = `${r.left}|${r.top}|${r.width}|${r.height}`;
+      if (at !== last) { last = at; still = 0; place(); } else still++;
+      if (still < FOLLOW_STILL && now < end) followFrame = requestAnimationFrame(tick);
+    };
+    followFrame = requestAnimationFrame(tick);
+  }
+  const onMotion = () => { if (field) followField(); };
+  const MOTION = ['animationstart', 'animationend', 'transitionrun', 'transitionend'];
+
   function showKey(el, k) {
     ensureUi();
     field = el;
@@ -245,14 +268,23 @@
     place();
     addEventListener('scroll', onViewport, { capture: true, passive: true });
     addEventListener('resize', onViewport, { passive: true });
+    for (const t of MOTION) document.addEventListener(t, onMotion, { capture: true, passive: true });
+    resizeObs?.disconnect();
+    resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(onMotion) : null;
+    resizeObs?.observe(el);
+    followField();
   }
 
   function hideKey() {
     closeMenu();
     if (keyBtn) keyBtn.hidden = true;
     field = null;
+    cancelAnimationFrame(followFrame);
+    resizeObs?.disconnect();
+    resizeObs = null;
     removeEventListener('scroll', onViewport, { capture: true });
     removeEventListener('resize', onViewport);
+    for (const t of MOTION) document.removeEventListener(t, onMotion, { capture: true });
   }
 
   function closeMenu() {
