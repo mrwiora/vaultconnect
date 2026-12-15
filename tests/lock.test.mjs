@@ -105,3 +105,12 @@ test('the auto-lock alarm is created only when missing', async () => {
   assert.doesNotMatch(main, /^chrome\.alarms\.create\('autolock'/m);
   assert.match(main, /chrome\.alarms\.get\('autolock'\)\.then\(\(a\) => a \|\| chrome\.alarms\.create\('autolock'/);
 });
+
+test('the auto-lock deadline is checked before pending-save cleanup', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const main = await readFile(new URL('../src/bg/main.js', import.meta.url), 'utf8');
+  const alarm = main.slice(main.indexOf('chrome.alarms.onAlarm'), main.indexOf('chrome.runtime.onInstalled'));
+  const lock = alarm.indexOf('await ensureRestored();');
+  const sweep = alarm.indexOf('await sweepPending();');
+  assert.ok(lock >= 0 && sweep >= 0 && lock < sweep, JSON.stringify({ lock, sweep }));
+});
