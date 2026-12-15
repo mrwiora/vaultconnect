@@ -587,6 +587,9 @@
   "pkLocked": {
     "message": "Unlock VaultConnect to continue."
   },
+  "pkUvText": {
+    "message": "This site asks for user verification. Confirm with your master password or your security key."
+  },
   "pkGone": {
     "message": "This request has ended. You can close this window."
   },
@@ -598,6 +601,12 @@
   },
   "passkeysHint": {
     "message": "When a site creates or asks for a passkey, VaultConnect offers to save or use one from your vault. You can always choose your browser or a security key instead. Needs access to all sites."
+  },
+  "passkeyVerifyPreferred": {
+    "message": "Verify identity when a site prefers it"
+  },
+  "passkeyVerifyPreferredHint": {
+    "message": "Sites that require user verification always get a fresh master password or security key check. With this on (recommended), sites that only prefer it get the same check. Off: they get a click only, without the verification flag, which some sites refuse."
   },
   "close": {
     "message": "Close"

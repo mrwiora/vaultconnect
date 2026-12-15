@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   blockedHosts: [], // hosts where the key is never shown
   debugLog: false, // record background communication (no secrets), memory only
   passkeys: false, // offer VaultConnect when websites create or use passkeys
+  passkeyVerifyPreferred: true, // passkeys: a fresh master password / key check also when a site prefers it
   generator: DEFAULT_GENERATOR, // password generator: length and character sets
   preferKeyUnlock: true, // with a registered security key, the popup asks for it first
   unlockOnStartup: false, // open the unlock prompt when the browser starts
