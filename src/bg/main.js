@@ -10,7 +10,7 @@ import { state, session, getAccount, getSettings, getStoredSettings, patchSettin
 import { getManagedSettings, managedStatus, onManagedChanged } from './managed.js';
 import { list, item, save, remove, addDefaults, secret, fill, matchesForActiveTab, activeTab } from './items.js';
 import { useGrant, issueGrant, needsReprompt, RepromptAction } from './reprompt.js';
-import { handlePageMessage, syncContentScript, pendingFor, dismissPending, pendingDraft, applyPendingUpdate, ALL_SITES, setOpenPopupHook } from './onpage.js';
+import { handlePageMessage, syncContentScript, pendingFor, sweepPending, dismissPending, pendingDraft, applyPendingUpdate, ALL_SITES, setOpenPopupHook } from './onpage.js';
 import { handlePasskeyMessage, abortFromPage, passkeyWindowHandlers, PASSKEY_NEEDS_UNLOCK } from './passkeys.js';
 import {
   login, loginSecondFactor, pendingSecondFactor, prepareLogin, pendingLogin, unlock, unlockWithKey, keyUnlockOptions, confirmIdentity,
@@ -327,8 +327,10 @@ chrome.alarms.get('autolock').then((a) => a || chrome.alarms.create('autolock', 
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name === 'clipboard-clear') { await clearClipboardHere(); return; }
   if (a.name !== 'autolock') return;
-  // ensureRestored() locks when the deadline has passed (lockDue); no unlocked state means nothing to do.
+  // The deadline must win over pending-save cleanup: ensureRestored() locks when it has passed.
   await ensureRestored();
+  // A captured login must not outlive PENDING_TTL_MS when nobody opens the popup for that tab.
+  await sweepPending();
 });
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {

@@ -80,14 +80,20 @@ inputs.vaultconnect.url = "path:/path/to/vaultconnect"; # or github:<fork>/vault
 inputs.vaultconnect.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
-With home-manager, the module puts the XPI into the LibreWolf profile and enables sideloading (plus disables
-signature checks while the XPI is unsigned):
+With home-manager, the module installs the XPI into LibreWolf (plus disables signature checks while the XPI is
+unsigned). `vaultconnect.installMethod` chooses how:
+
+- `policy` (default when home-manager installs LibreWolf itself): the enterprise policy `ExtensionSettings`
+  force-installs the XPI from the Nix store. No sideloading preference is changed; the user cannot remove it.
+- `profile` (default with `programs.librewolf.package = null`): the XPI goes into each profile's `extensions/`
+  directory, and `extensions.autoDisableScopes = 14` enables only that profile scope without asking. Add-ons placed
+  in the user, application or system scope still need the user's confirmation (`0` would enable all of them).
 
 ```nix
 imports = [ inputs.vaultconnect.homeModules.default ];
 
 programs.librewolf.enable = true;
-programs.librewolf.package = null; # keep a LibreWolf installed elsewhere
+programs.librewolf.package = null; # keep a LibreWolf installed elsewhere (then: installMethod "profile")
 vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
 vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks browser-wide
 ```
@@ -105,7 +111,7 @@ the module warns when the default unsigned XPI is used with signature checks lef
 Without home-manager, use
 `${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
 in the profile's `extensions/` directory with `xpinstall.signatures.required = false` and
-`extensions.autoDisableScopes = 0`. `nix flake check` runs the unit tests and checks both packages.
+`extensions.autoDisableScopes = 14`, or with the `ExtensionSettings` policy. `nix flake check` runs the unit tests and checks both packages.
 
 **Managed settings** (browser policy, `storage.managed`):
 
@@ -200,6 +206,9 @@ dot means live sync is connected.
 - **Passkeys of a login:** the edit form lists them with account, website, creation date, key type and counter.
   The remove button marks a passkey; it is deleted with **Save** (only from the vault: remove it in the website's
   account settings as well).
+  RP IDs must be the page's host itself or its registrable domain (eTLD+1), matching the URL standard.
+  Intermediate subdomains are not independent registrable domains and are rejected. Password URI matching uses
+  the same pinned Public Suffix List, so a saved host that is a public suffix never extends to sibling sites.
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
@@ -272,7 +281,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 | Scripts in web pages | a small script in every frame of every page, which loads the autofill script (0.2–1.7 MB depending on settings) | none by default; opt-in key / save prompt (18 KB) and passkey scripts (8 KB), top frame only |
 | Browser permissions | all sites always; also `tabs`, `webRequest`, `webNavigation`, `clipboardRead`, `notifications`, `idle`, `sidePanel`, `unlimitedStorage`, … | `storage`, `activeTab`, `scripting`, `alarms`, `clipboardWrite`, `offscreen`; the server's address at login; all sites only when an on-page feature is switched on |
 | Reachable from websites | some files are web-accessible (passkey script, notification bar, images) | no web-accessible files |
-| Third-party code | Angular, RxJS, Bitwarden's Rust SDK (WebAssembly) and more | hash-wasm for Argon2id (30 KB, vendored, checksummed) |
+| Third-party code | Angular, RxJS, Bitwarden's Rust SDK (WebAssembly) and more | hash-wasm for Argon2id (30 KB) and a pinned Public Suffix List, both vendored and checksummed |
 
 **Size**
 
@@ -308,6 +317,9 @@ Vaultwarden server you choose.
   (downgrade protection).
 - The Vaultwarden server is trusted for organisations (organisation keys and shared items); VaultConnect does not
   attempt to detect a server that supplies incorrect organisation keys.
+- URI checksums are verified when indexing modern items (items with a per-item key); a missing checksum is
+  treated as tampering there. Legacy items without a per-item key may omit it. The checksum covers the URI text
+  only: the match mode, and whole URI-and-checksum pairs on legacy items, remain outside this integrity check.
 - Server tokens are stored encrypted with the vault key, so a copied browser profile cannot use them while
   VaultConnect is locked.
 - Items flagged "master password re-prompt" (set in the web vault) require the master password or a security key
@@ -358,7 +370,7 @@ browser profile decrypt the vault. The Android app talks to the key directly and
 ## Development
 
 Plain HTML, CSS and ES modules on the browser's own APIs: no framework, no bundler, no npm packages. The only
-third-party code is hash-wasm for Argon2id.
+third-party code is hash-wasm for Argon2id and the pinned Public Suffix List used for WebAuthn RP IDs.
 
 How the parts talk to each other:
 
@@ -398,7 +410,8 @@ vaultconnect/
 ├── _locales/<lang>/     all UI text (browser i18n)
 ├── icons/               toolbar icons (blue / grey / yellow), generated by tools/make-icons.py
 ├── vendor/              third-party code, each with LICENSE + VENDOR.md (version, source, checksum)
-│   └── hash-wasm/       Argon2id (the only third-party code in the extension)
+│   ├── hash-wasm/       Argon2id
+│   └── public-suffix/   pinned Public Suffix List (WebAuthn RP ID validation)
 ├── src/
 │   ├── core/            ① logic without extension APIs; also runs in Node for the unit tests
 │   ├── bg/              ② background (Chrome service worker / Firefox event page)
@@ -503,7 +516,7 @@ Python standard library.
 <summary><b>Tests</b></summary>
 
 ```
-node --test tests/                       # unit tests, no server needed
+node --test                              # unit tests, no server needed
 ```
 
 The end-to-end tests drive real browsers (Chromium and Firefox, headless) against a Vaultwarden server:
@@ -560,4 +573,4 @@ Copyright © 2026 the VaultConnect authors.
 VaultConnect is free software under the **GNU Affero General Public License**, version 3 or (at your option) any later
 version. It comes without any warranty. See [`LICENSE`](LICENSE).
 
-`vendor/hash-wasm` is MIT-licensed (see `vendor/hash-wasm/LICENSE`).
+`vendor/hash-wasm` is MIT-licensed and `vendor/public-suffix` is MPL-2.0 licensed (see their `LICENSE` files).
