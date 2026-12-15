@@ -24,11 +24,21 @@ const BOOLEAN_KEYS = ['liveSync', 'debugLog', 'preferKeyUnlock', 'unlockOnStartu
 const MAX_EMAIL = 254;
 const MAX_HOST = 254;
 
-/** Host names are compared case-insensitively; stored lists stay sorted. */
-export const normalizeHost = (host) =>
-  String(host ?? '')
+/**
+ * Host names are compared case-insensitively and in the ASCII form page URLs use: "bücher.example" in a policy
+ * must match the page host "xn--bcher-kva.example". A non-ASCII value that is no valid host name becomes "".
+ */
+export const normalizeHost = (host) => {
+  const h = String(host ?? '')
     .trim()
     .toLowerCase();
+  if (!/[^\x00-\x7f]/.test(h)) return h;
+  try {
+    return new URL(`http://${h}`).hostname;
+  } catch {
+    return '';
+  }
+};
 
 /** De-duplicated, lower-cased, sorted host list. */
 export function normalizeBlockedHosts(hosts) {

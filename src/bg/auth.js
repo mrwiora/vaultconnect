@@ -13,7 +13,7 @@ import {
 } from './store.js';
 import { IS_FIREFOX } from '../core/env.js';
 import { serverAllowed } from '../core/managed.js';
-import { getManagedSettings, managedLoaded, managedStatus, refreshManaged } from './managed.js';
+import { getManagedSettings, managedLoaded, managedStatus, managedSeenBefore, refreshManaged } from './managed.js';
 import { clearAllPending } from './onpage.js';
 import { clearGrants } from './reprompt.js';
 import { live, startLive, updateIcon, setServerLogoutHandler } from './status.js';
@@ -61,7 +61,7 @@ let pendingTfa = null;
 const PENDING_TFA_MS = 5 * 60_000;
 
 /** A managed server policy must also hold for a login that was prepared earlier. */
-async function assertManagedServer(server) {
+export async function assertManagedServer(server) {
   let managed = await getManagedSettings();
   if (!managedLoaded() && managedStatus() === 'initialising') {
     // One immediate retry instead of refusing a login during a short Firefox start-up race;
@@ -69,9 +69,12 @@ async function assertManagedServer(server) {
     managed = await refreshManaged();
   }
   if (!managedLoaded()) {
-    // No policy has ever been confirmed (initialising, or every read failed): fail closed for a
-    // new authentication instead of guessing that there is no managed server.
-    throw new Error('Managed settings are unavailable. Please try again.');
+    // No definitive answer yet (initialising, or every read failed). Where a policy was seen before, fail closed
+    // for a new authentication instead of guessing that the managed server is gone. Without a policy ever seen,
+    // this is an ordinary install: a slow or failing read must not lock it out (reads keep being retried).
+    if (await managedSeenBefore()) throw new Error('Managed settings are unavailable. Please try again.');
+    dlog('login', 'managed settings unavailable, no policy seen before: login allowed', { status: managedStatus() });
+    return;
   }
   if (!serverAllowed(server, managed)) {
     throw new Error('The server is managed by your organization');

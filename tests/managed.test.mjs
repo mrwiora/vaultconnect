@@ -153,3 +153,10 @@ test('serverAllowed applies a managed server to later login steps', () => {
   assert.equal(serverAllowed('https://other.example.org', { server: 'https://vault.example.org' }), false);
   assert.equal(serverAllowed(null, { server: 'https://vault.example.org' }), false);
 });
+
+test('blocked hosts are compared in the ASCII (punycode) form page URLs use', async () => {
+  const { normalizeBlockedHosts, normalizeManaged } = await import('../src/core/managed.js');
+  assert.deepEqual(normalizeBlockedHosts(['Bücher.Example', 'xn--bcher-kva.example', ' münchen.example ', 'a bé']),
+    ['xn--bcher-kva.example', 'xn--mnchen-3ya.example']);
+  assert.deepEqual(normalizeManaged({ blockedHosts: ['bücher.example'] }).blockedHosts, [new URL('https://bücher.example/').hostname]);
+});

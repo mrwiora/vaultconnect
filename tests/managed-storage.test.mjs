@@ -8,12 +8,18 @@ let instance = 0;
 after(() => { delete globalThis.chrome; });
 
 /** Load a fresh module instance with a fake chrome.storage.managed implementation. */
-async function load(get, stored = {}) {
+async function load(get, stored = {}, localStored = {}) {
   const changeListeners = new Set();
   const session = { ...stored };
+  const local = { ...localStored };
   globalThis.chrome = {
     storage: {
       managed: get ? { get } : undefined,
+      local: {
+        get: async (key) => (key in local ? { [key]: local[key] } : {}),
+        set: async (values) => { Object.assign(local, values); },
+        remove: async (key) => { delete local[key]; },
+      },
       session: {
         get: async (key) => (key in session ? { [key]: session[key] } : {}),
         set: async (values) => { Object.assign(session, values); },
@@ -26,6 +32,7 @@ async function load(get, stored = {}) {
   return {
     ...mod,
     session,
+    local,
     fireChanged: () => { for (const fn of changeListeners) fn({}, 'managed'); },
   };
 }
@@ -240,4 +247,35 @@ test('automatic empty retries stop after the budget', async (t) => {
   }
   assert.ok(calls <= 7, `expected at most 7 reads, got ${calls}`);
   assert.deepEqual(await mod.getManagedSettings(), {});
+});
+
+// Whether a policy was ever seen decides how a login behaves while no read has given a definitive answer.
+test('managedSeen: set by a policy, cleared by a definitive "no policy", kept through errors', async () => {
+  let answer = { server: 'https://vault.example.org' };
+  const mod = await load(async () => { if (answer instanceof Error) throw answer; return answer; });
+  assert.equal(await mod.managedSeenBefore(), false);
+  await mod.refreshManaged();
+  assert.equal(await mod.managedSeenBefore(), true, 'a policy was read');
+  answer = new Error('unavailable');
+  await mod.refreshManaged();
+  assert.equal(await mod.managedSeenBefore(), true, 'a failing read does not forget it');
+  answer = {};
+  await mod.refreshManaged();
+  assert.equal(await mod.managedSeenBefore(), false, 'a definitive empty policy clears it');
+  answer = { server: 'https://vault.example.org' };
+  await mod.refreshManaged();
+  answer = new Error('Managed storage manifest not found');
+  await mod.refreshManaged();
+  assert.equal(await mod.managedSeenBefore(), false, "Firefox's missing manifest clears it too");
+});
+
+test('managedSeen survives a restart (storage.local), and errors alone never set it', async () => {
+  const fresh = await load(async () => { throw new Error('unavailable'); });
+  await fresh.refreshManaged();
+  assert.equal(fresh.managedLoaded(), false);
+  assert.equal(await fresh.managedSeenBefore(), false, 'an ordinary install with failing reads');
+  const restarted = await load(async () => { throw new Error('unavailable'); }, {}, { managedSeen: true });
+  await restarted.refreshManaged();
+  assert.equal(restarted.managedLoaded(), false);
+  assert.equal(await restarted.managedSeenBefore(), true, 'a managed install keeps failing closed');
 });

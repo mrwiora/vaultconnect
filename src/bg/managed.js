@@ -9,6 +9,10 @@
 // policy is also saved in storage.session so a terminated Chrome service worker does not lose the
 // enforcement while the next read is failing. Empty results are retried for a while because Firefox
 // can return undefined while managed storage is still initialising.
+//
+// Whether this browser ever had a policy is remembered in storage.local ("managedSeen"): until a read gives a
+// definitive answer, logins fail closed only where a policy was seen before. An ordinary install without any
+// policy is never locked out by a slow or failing read (or by a browser's wording of "no manifest").
 
 import { normalizeManaged } from '../core/managed.js';
 
@@ -16,6 +20,7 @@ const RETRY_MS = 5000;
 const READ_TIMEOUT_MS = 2000;
 const EMPTY_RETRIES = 6;
 const SESSION_KEY = 'managedPolicy';
+const SEEN_KEY = 'managedSeen';
 
 let settings = {};
 let status = 'unknown'; // unknown | ok | error | unsupported
@@ -32,6 +37,27 @@ const listeners = new Set();
 
 const managedArea = () => globalThis.chrome?.storage?.managed;
 const sessionArea = () => globalThis.chrome?.storage?.session;
+const localArea = () => globalThis.chrome?.storage?.local;
+
+/** Remember whether the last definitive answer was a policy (true) or no policy (false). */
+function rememberSeen(seen) {
+  try {
+    const area = localArea();
+    const op = seen ? area?.set?.({ [SEEN_KEY]: true }) : area?.remove?.(SEEN_KEY);
+    Promise.resolve(op).catch(() => {});
+  } catch {
+    /* best effort */
+  }
+}
+
+/** True when this browser had a managed policy at its last definitive read (persists across restarts). */
+export async function managedSeenBefore() {
+  try {
+    return (await localArea()?.get?.(SEEN_KEY))?.[SEEN_KEY] === true;
+  } catch {
+    return false;
+  }
+}
 
 function persist() {
   try {
@@ -117,6 +143,7 @@ async function read() {
     status = 'unsupported';
     everLoaded = true;
     emptyFinal = true;
+    rememberSeen(false);
     return { changed: status !== beforeStatus };
   }
   try {
@@ -138,6 +165,7 @@ async function read() {
     status = 'ok';
     everLoaded = true;
     if (Object.keys(settings).length) {
+      rememberSeen(true);
       emptyRetries = 0;
       emptyFinal = false;
       if (retryTimer) {
@@ -147,6 +175,7 @@ async function read() {
     } else {
       // A definitive empty result (Chrome {} or Firefox's missing-manifest error below):
       // no policy exists, so there is nothing to poll for.
+      rememberSeen(false);
       emptyFinal = true;
       emptyRetries = 0;
       if (retryTimer) {
@@ -167,6 +196,7 @@ async function read() {
       everLoaded = true;
       emptyFinal = true;
       emptyRetries = 0;
+      rememberSeen(false);
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;

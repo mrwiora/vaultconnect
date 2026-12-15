@@ -14,8 +14,17 @@ applyI18n();
 const LOCK = [0, 1, 5, 15, 30, 60, 240];
 const CLIP = [0, 10, 30, 60, 120, 300];
 const opt = (sel, values, label) => sel.replaceChildren(...values.map((v) => new Option(label(v), String(v))));
-opt($('lock-minutes'), LOCK, (v) => (v ? t('minutes', v) : t('onRestartOnly')));
-opt($('clip-seconds'), CLIP, (v) => (v ? t('seconds', v) : t('never')));
+const lockLabel = (v) => (v ? t('minutes', v) : t('onRestartOnly'));
+const clipLabel = (v) => (v ? t('seconds', v) : t('never'));
+opt($('lock-minutes'), LOCK, lockLabel);
+opt($('clip-seconds'), CLIP, clipLabel);
+/** Select a value; one the list does not offer (a managed policy may set any value) is added in order. */
+function selectValue(sel, values, value, label) {
+  if (Number.isInteger(value) && value >= 0 && !values.includes(value)) {
+    opt(sel, [...values, value].sort((a, b) => a - b), label);
+  }
+  sel.value = String(value);
+}
 
 // Title: link to the project (from the manifest, https only) and the version.
 {
@@ -39,8 +48,8 @@ async function refresh(passive = false) {
   // Cards that need a login (or an unlocked vault) stay in place, greyed out, with a note why.
   setInactive($('keys-section'), st.configured ? null : t('needLogin'));
   await renderKeys(st.configured && st.unlocked, st.configured);
-  $('lock-minutes').value = String(s.lockMinutes);
-  $('clip-seconds').value = String(s.clipboardSeconds);
+  selectValue($('lock-minutes'), LOCK, s.lockMinutes, lockLabel);
+  selectValue($('clip-seconds'), CLIP, s.clipboardSeconds, clipLabel);
   $('live-sync').checked = s.liveSync;
   $('key-in-fields').checked = s.keyInFields && s.onPageGranted;
   $('save-prompt').checked = s.savePrompt && s.onPageGranted;
