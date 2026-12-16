@@ -6,6 +6,8 @@ import { loginSecrets, loginFillSecrets, selectCustomFields, passkeyInfo, encryp
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
+import { encrypt } from '../core/crypto.js';
+import { folderName } from './organize.js';
 import { fillPage } from './fill.js';
 import { dlog, buildVersion } from './debug.js';
 
@@ -88,7 +90,24 @@ function checkCollections(orgId, ids) {
   return chosen;
 }
 
-/** Create or update a login. `item.organizationId` / `folderId` decide where new items go. */
+/**
+ * The folder for a new item: an existing one (`folderId`), or one named `newFolder`, created now (an existing folder
+ * with exactly that name is reused). Returns the id and, for a created folder, how to take it back.
+ */
+async function folderForNew(api, raw, it) {
+  if (typeof raw.newFolder !== 'string' || !raw.newFolder.trim()) return { folderId: it.folderId, undo: null };
+  const name = folderName(raw.newFolder);
+  const same = state.folders.find((f) => f.name === name);
+  if (same) return { folderId: same.id, undo: null };
+  const created = await api.createFolder(await encrypt(name, state.ring.userKey));
+  if (!created?.id) throw new Error('The folder could not be created');
+  return { folderId: created.id, undo: () => api.deleteFolder(created.id) };
+}
+
+/**
+ * Create or update a login. New items: `item.organizationId` + `collectionIds` choose the owner, `folderId` or
+ * `newFolder` the folder.
+ */
 export async function save({ id, item: raw }, internal = {}) {
   const it = cleanItem(raw);
   // Only background code passes `internal` (message handlers receive one argument).
@@ -100,15 +119,19 @@ export async function save({ id, item: raw }, internal = {}) {
 
   if (!id) {
     const orgId = raw.organizationId || null;
+    const orgKey = orgId ? state.ring.orgKeys.get(orgId) : null;
+    if (orgId && !orgKey) throw new Error('Unknown organisation');
+    const collectionIds = orgId ? checkCollections(orgId, raw.collectionIds) : [];
+    const folder = await folderForNew(api, raw, it);
+    it.folderId = folder.folderId;
     let created;
-    if (orgId) {
-      const orgKey = state.ring.orgKeys.get(orgId);
-      if (!orgKey) throw new Error('Unknown organisation');
-      const collectionIds = checkCollections(orgId, raw.collectionIds);
-      const req = await encryptNewLogin(it, orgKey, { userId, organizationId: orgId });
-      created = await api.createOrgCipher(req, collectionIds);
-    } else {
-      created = await api.createCipher(await encryptNewLogin(it, state.ring.userKey, { userId }));
+    try {
+      created = orgId
+        ? await api.createOrgCipher(await encryptNewLogin(it, orgKey, { userId, organizationId: orgId }), collectionIds)
+        : await api.createCipher(await encryptNewLogin(it, state.ring.userKey, { userId }));
+    } catch (e) {
+      await folder.undo?.().catch(() => {}); // no empty folder left behind
+      throw e;
     }
     await doSync();
     return { ok: true, id: created.id };

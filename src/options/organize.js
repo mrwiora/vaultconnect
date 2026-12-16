@@ -21,6 +21,7 @@ let redrawLater = false; // a live update came in while pressing or dragging: re
 let editingFolder = null; // folder id being renamed, '' for a new one, null: none
 let queue = Promise.resolve(); // changes, one after the other (see run)
 let lastStatus = null;
+let selectNext = null; // item to select once the list is loaded (opened from the popup's "Organize…")
 
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -414,6 +415,9 @@ function render() {
   renderBar();
 }
 
+/** Select this item (and only it) once the list is there: the popup's "Organize…" for one item. */
+export function selectItem(id) { selectNext = typeof id === 'string' && id ? id : null; }
+
 /**
  * Load and draw the tab for the current state (`st` from the status message). `passive`: a background event,
  * not the user (keeps the auto-lock timer running).
@@ -435,5 +439,8 @@ export async function renderOrganize(st, passive = false) {
   if (filter.startsWith('col:') && !collection(filter.slice(4))) filter = 'all';
   if (editingFolder !== null && document.activeElement?.classList.contains('org-folder-input')) return; // typing a name
   if (dragging || pressing) { redrawLater = true; return; }
+  const pick = selectNext && items.some((x) => x.id === selectNext) ? selectNext : null;
+  if (pick) { selectNext = null; filter = 'all'; $('org-search').value = ''; selected.clear(); selected.add(pick); }
   render();
+  if (pick) document.querySelector(`.org-item[data-id="${CSS.escape(pick)}"]`)?.scrollIntoView({ block: 'center' });
 }

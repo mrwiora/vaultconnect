@@ -182,6 +182,61 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   const pwW = await msg('secret', { id: outW, field: 'password' });
   check('copy decrypts with the other organisation key, password kept', pwW.data?.value === 'seed-pw');
 
+  // "Save to" in the popup (new items): search, a new folder, an organisation and its collection, all in one save
+  await evalIn(`(location.href = chrome.runtime.getURL('src/popup/popup.html'), true)`).catch(() => {});
+  await sleep(600);
+  await waitFor(`!document.getElementById('v-list').hidden`, 15000);
+  await click('#add');
+  await waitFor(`!document.getElementById('v-item').hidden`, 5000);
+  check('new item: "Change…" offered, no "Organize…"', await evalIn(`!document.getElementById('f-place').hidden && document.getElementById('f-organize').hidden`));
+  const where = () => evalIn(`document.getElementById('f-where').textContent`);
+  check('new item: Personal by default', (await where()) === 'Personal', await where());
+  await click('#f-place');
+  const search = (q) => evalIn(`(() => { const i = document.getElementById('f-pick-search'); i.focus(); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input')); return true; })()`);
+  const options = () => evalIn(`[...document.querySelectorAll('#f-pick-list li[role=option]')].map((li) => li.textContent.slice(1))`);
+  const key = (k) => evalIn(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true })), true)`);
+  check('picker opens with the search field focused', await evalIn(`!document.getElementById('f-picker').hidden && document.activeElement.id === 'f-pick-search'`));
+  await search('Holiday');
+  check('search for an unknown name offers a new folder', JSON.stringify(await options()) === JSON.stringify(['New folder "Holiday"']), JSON.stringify(await options()));
+  await key('Enter');
+  check('Enter in the search chooses it, the form is not sent', /New folder "Holiday"/.test(await where())
+    && await evalIn(`!document.getElementById('v-item').hidden`), await where());
+  await search('Test Family');
+  await key('ArrowDown');
+  await key('Enter');
+  check('an organisation with several collections asks for one', /at least one collection/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await search(shared.name);
+  await key('ArrowDown');
+  await key(' ');
+  check('collection chosen: the note says who sees it', /Visible to the members of Test Family/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await key('Escape');
+  check('Esc closes the picker', await evalIn(`document.getElementById('f-picker').hidden && document.activeElement.id === 'f-place'`));
+  await evalIn(`(document.getElementById('f-name').value = 'Picked place', document.getElementById('f-user').value = 'picker', true)`);
+  await click('#f-save');
+  const picked = await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then(async (r) => {
+    const x = r.data.items.find((i) => i.name === 'Picked place');
+    const f = (await chrome.runtime.sendMessage({ type: 'structure' })).data.folders.find((f) => f.name === 'Holiday');
+    return x && f && x.folderId === f.id && x.organizationId === ${JSON.stringify(org.id)} && JSON.stringify(x.collectionIds) === ${JSON.stringify(JSON.stringify([shared.id]))} && x.id; })`, 15000);
+  check('saved into the new folder, the organisation and the chosen collection', !!picked);
+  // Test Work has a single collection: chosen with the organisation
+  await click('#add');
+  await waitFor(`!document.getElementById('v-item').hidden`, 5000);
+  await click('#f-place');
+  await search('Test Work');
+  await key('ArrowDown');
+  await key('Enter');
+  check('a single writable collection is chosen with its organisation', /Visible to the members of Test Work/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await click('#f-cancel');
+  // An existing item: no "Change…"; "Organize…" opens the tab with this item selected
+  await waitFor(`!document.getElementById('v-list').hidden && !!document.querySelector('#items li[data-id="${picked}"] .a-edit')`, 10000);
+  await click(`#items li[data-id="${picked}"] .a-edit`);
+  await waitFor(`!document.getElementById('v-item').hidden && document.getElementById('f-name').value === 'Picked place'`, 5000);
+  check('existing item: "Organize…" offered, no "Change…"', await evalIn(`document.getElementById('f-place').hidden && !document.getElementById('f-organize').hidden`));
+  await evalIn(`(location.href = chrome.runtime.getURL('src/options/options.html#organize:${picked}'), true)`).catch(() => {});
+  await sleep(600);
+  check('Organize tab opens with that item selected', !!(await waitFor(`(() => { const sel = [...document.querySelectorAll('#org-list .org-item.sel')];
+    return sel.length === 1 && sel[0].dataset.id === ${JSON.stringify(picked)} && sel[0].querySelector('input').checked; })()`, 15000)));
+
   // Locked: the tab says so and offers unlocking
   await msg('lock');
   check('locked: the tab offers to unlock', !!(await waitFor(`!document.getElementById('org-locked').hidden && document.getElementById('org-main').hidden && !document.getElementById('org-unlock').hidden`, 10000)));

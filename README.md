@@ -31,7 +31,7 @@ pages unless an on-page feature is explicitly enabled.
 | **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
-| **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. |
+| **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. A new login is placed right in the popup (*Change…*: search, owner, collections, an existing or a new folder); an existing one's *Organize…* opens the tab with it selected. |
 | **Passkeys** | Create and use passkeys. They are stored in the vault in Bitwarden's format and are available in other Bitwarden clients. |
 | **Two-step login** | Authenticator app (TOTP) or FIDO2 security key. |
 | **Unlock with a security key** | Unlock with a FIDO2 security key and its PIN instead of the master password. |
@@ -287,7 +287,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 |---|---|---|
 | Servers | Bitwarden cloud, self-hosted Bitwarden, Vaultwarden | built and tested for Vaultwarden (1.37); Bitwarden servers speak the same API and will most probably work, but are untested |
 | Item types | logins, cards, identities, notes, SSH keys and newer types | logins only; other types are left untouched on the server and not shown |
-| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections in the settings' Organize tab; text and hidden custom fields fill matching extra fields (for example a PIN) but are not editable here; attachments and unknown fields are preserved |
+| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections when adding (popup) and in the settings' Organize tab; text and hidden custom fields fill matching extra fields (for example a PIN) but are not editable here; attachments and unknown fields are preserved |
 | Organisations | full, including policies and enterprise features | collections with read-only / hidden-password permissions; moving personal items in; moving out (to personal or another organisation) as copy and delete, after an explicit confirmation; no policies |
 | Folders | create, rename, delete, move | the same (Organize tab) |
 | Encryption formats | AES-CBC-HMAC (type 2), RSA (3/4), and the new "V2" format (type 7, XChaCha20-Poly1305) | types 2 and 3/4; V2 accounts are detected and refused |
@@ -511,7 +511,8 @@ place) and is used by the background too. `ui/connection.js` shows the live-sync
 background decides and pushes to open pages (`connectionChanged`); popup and settings render the same indicator. `ui/hwkey.js` runs the WebAuthn ceremonies for
 "unlock with security key" (pages only: the background has no `navigator.credentials`). `ui/reprompt.js` asks for
 the master password again for items that require it; `ui/form.js` handles master-password forms without submitting
-them (so the browser's password manager does not offer to save the master password).
+them (so the browser's password manager does not offer to save the master password). `ui/placement.js` decides the
+rows and choices of the popup's "Save to" for new items (no DOM, unit-tested); `bg/items.js` checks the result again on save.
 
 **Browser differences** are kept in a few places: `manifest.json` (Chrome's service worker and Firefox's event
 page side by side, Firefox's add-on id; `tools/build.mjs` leaves the other browser's keys out of each package),
@@ -589,7 +590,7 @@ Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNEC
 | `e2e-softkey.mjs`, `e2e-softkey-firefox.mjs` | registering a security key and unlocking with it through the browser's own key handling: a software FIDO2 key on USB HID (`softkey/`, soft-fido2) with a PIN typed into the browser's PIN dialog (browser UI on Xvfb, xdotool); also a wrong PIN first. Run one after the other at the end; skipped without `/dev/uhid` access, Xvfb or xdotool |
 | `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
 | `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
-| `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
+| `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…", the popup's "Save to" for new items (search, new folder, collections, keyboard) and "Organize…" selecting the item (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
 | `e2e-managed-firefox.mjs` | managed settings from a managed-storage manifest (the browser runs with a temporary `HOME`): enforced and read-only, off-list values shown, international blocked hosts, logins pinned to the managed server |
 | `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
 | `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |

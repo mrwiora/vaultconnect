@@ -4,7 +4,7 @@ import { openWindow, openPopupOr } from '../ui/windows.js';
 import { t, applyI18n } from '../ui/i18n.js';
 import { send, sameVersion } from '../ui/msg.js';
 import { watchConnection } from '../ui/connection.js';
-import { renderOrganize } from './organize.js';
+import { renderOrganize, selectItem } from './organize.js';
 import { generatePassword, normalizeGenerator, entropyBits, DEFAULT_GENERATOR } from '../core/generator.js';
 import { removeBlockedHost } from '../core/managed.js';
 
@@ -111,8 +111,14 @@ $('tab-general').parentElement.addEventListener('keydown', (e) => {
   e.preventDefault();
   showTab($('organize').hidden ? 'organize' : 'general', true);
 });
-if (location.hash === '#organize') showTab('organize');
-addEventListener('hashchange', () => showTab(location.hash === '#organize' ? 'organize' : 'general'));
+// #organize:<item id> (popup, "Organize…" on an item): that item is selected.
+const organizeHash = () => {
+  const m = /^#organize(?::(.+))?$/.exec(location.hash);
+  if (m?.[1]) { try { selectItem(decodeURIComponent(m[1])); } catch { /* malformed: nothing selected */ } }
+  return !!m;
+};
+if (organizeHash()) showTab('organize');
+addEventListener('hashchange', () => showTab(organizeHash() ? 'organize' : 'general'));
 $('reload-ext').onclick = () => chrome.runtime.reload();
 refresh();
 // Refresh when the vault changes (e.g. unlocked in the popup, or an organisation was added).

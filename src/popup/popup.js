@@ -10,6 +10,7 @@ import { unlockWithKey, keyErrorText } from '../ui/hwkey.js';
 import { withReprompt } from '../ui/reprompt.js';
 import { watchConnection } from '../ui/connection.js';
 import { initLogin, showLogin, showSecondFactor } from './login.js';
+import { normalizePlacement, placementRows, choosePlacement } from '../ui/placement.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -28,7 +29,7 @@ let sel = null; // index into `visible`; null = choose a default on next render,
 let typedEarly = ''; // keystrokes typed before the list was ready
 let pendingFill = null;
 let editing = null; // null = add, else item details
-let placement = null; // owner and collections for a new item (from the settings' "New items")
+let placement = null; // where a new item goes: owner, collections, folder (default: the settings' "New items")
 let fromPending = false; // the add form was opened from the save prompt: that entry's token, else false
 let filterValue = sessionStorage.getItem('filter') ?? 'all';
 
@@ -462,11 +463,12 @@ function renderPasskeys(list, readOnly, marked = []) {
   note();
 }
 
-/** One line: folder, collections, owner (changed in the settings' Organize tab). */
+/** One line: folder, collections, owner. */
 function whereText(d) {
   const org = struct.orgs.find((o) => o.id === d.organizationId);
   const parts = [];
   if (d.folderId) parts.push(struct.folders.find((f) => f.id === d.folderId)?.name ?? t('folder'));
+  else if (d.newFolder) parts.push(t('saveToNewFolder', d.newFolder));
   if (org) parts.push(...(d.collectionIds ?? []).map((id) => org.collections.find((c) => c.id === id)?.name).filter(Boolean));
   parts.push(org ? org.name : t('orgPersonal'));
   return parts.join(' · ');
@@ -474,6 +476,7 @@ function whereText(d) {
 
 async function openItem(id, draft = null) {
   $('v-item').reset();
+  closePicker();
   $('f-err').textContent = '';
   $('f-pw').type = 'password';
   $('f-delete').hidden = true;
@@ -501,9 +504,8 @@ async function openItem(id, draft = null) {
   $('f-notes').value = d.notes ?? '';
   $('f-fav').checked = !!d.favorite;
   $('f-uris').replaceChildren(...((d.uris?.length ? d.uris : [{ uri: '' }]).map((u) => uriRow(u.uri ?? '', u.match))));
-  // Where it is (new items: where "New items" in the settings says); changed in the settings' Organize tab.
-  placement = { organizationId: d.organizationId ?? null, collectionIds: d.collectionIds ?? [] };
-  $('f-where').textContent = whereText(d);
+  // Where it is. New items: "Save to" (default: the settings' "New items"); existing ones: the settings' Organize tab.
+  setPlacement(id ? { organizationId: d.organizationId ?? null, collectionIds: d.collectionIds ?? [], folderId: d.folderId ?? null } : d, !id && !ro);
 
   renderPasskeys(d.passkeys ?? [], ro);
   const extra = [];
@@ -524,9 +526,90 @@ async function openItem(id, draft = null) {
 }
 
 $('f-organize').onclick = async () => {
-  await chrome.tabs.create({ url: chrome.runtime.getURL('src/options/options.html#organize') });
+  const hash = editing?.id ? `#organize:${encodeURIComponent(editing.id)}` : '#organize';
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`src/options/options.html${hash}`) });
   closeSelf();
 };
+
+// ---------- "Save to" (new items only) ----------
+// Owner, collections and folder of the item being added; the background checks them again on save.
+const pickLabels = () => ({ owner: t('saveToOwner'), folder: t('saveToFolder'), personal: t('orgPersonal'), noFolder: t('noFolder'),
+  newFolder: (n) => t('saveToNewFolder', n), collections: (o) => t('saveToCollections', o) });
+
+/** Show where the item is or goes; `choosable`: a new item, whose place can be changed here. */
+function setPlacement(p, choosable) {
+  placement = choosable ? normalizePlacement(p, struct) : null;
+  const d = choosable ? placement : p;
+  $('f-where').textContent = whereText(d);
+  $('f-place').hidden = !choosable;
+  $('f-organize').hidden = choosable;
+  const org = choosable && struct.orgs.find((o) => o.id === placement.organizationId);
+  $('f-where-note').hidden = !org;
+  if (org) $('f-where-note').textContent = placement.collectionIds.length ? t('saveToVisible', org.name) : t('saveToNeedCollection', org.name);
+  if (!choosable) closePicker();
+  else if (!$('f-picker').hidden) renderPicker();
+}
+
+function renderPicker() {
+  const focused = document.activeElement?.closest?.('#f-pick-list li')?.dataset.key;
+  const rows = placementRows(struct, placement, $('f-pick-search').value, pickLabels());
+  $('f-pick-list').replaceChildren(...rows.map((r) => {
+    const li = document.createElement('li');
+    if (r.kind === 'head') { li.className = 'head'; li.textContent = r.label; li.setAttribute('role', 'presentation'); return li; }
+    li.setAttribute('role', 'option');
+    li.tabIndex = -1;
+    li.dataset.key = `${r.kind}:${r.id ?? r.name ?? ''}`;
+    li.setAttribute('aria-selected', String(!!r.checked));
+    if (r.disabled) li.setAttribute('aria-disabled', 'true');
+    const mark = document.createElement('span');
+    mark.className = 'mark';
+    mark.textContent = r.checked ? (r.kind === 'col' ? '☑' : '●') : (r.kind === 'col' ? '☐' : '○');
+    if (r.kind === 'newFolder' && !r.checked) mark.textContent = '+';
+    const label = document.createElement('span');
+    label.textContent = r.label;
+    li.append(mark, label);
+    li.onclick = () => pick(r);
+    return li;
+  }));
+  if (focused) $('f-pick-list').querySelector(`li[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function pick(r) {
+  if (r.disabled) return;
+  if (r.kind === 'newFolder') $('f-pick-search').value = '';
+  setPlacement(choosePlacement(struct, placement, r), true);
+  keepDraftSoon();
+}
+
+function openPicker() {
+  $('f-picker').hidden = false;
+  $('f-place').setAttribute('aria-expanded', 'true');
+  $('f-pick-search').value = '';
+  renderPicker();
+  $('f-pick-search').focus();
+}
+function closePicker() {
+  $('f-picker').hidden = true;
+  $('f-place').setAttribute('aria-expanded', 'false');
+}
+$('f-place').onclick = () => ($('f-picker').hidden ? openPicker() : (closePicker(), $('f-place').focus()));
+$('f-pick-done').onclick = () => { closePicker(); $('f-place').focus(); };
+$('f-pick-search').addEventListener('input', renderPicker);
+const pickOptions = () => [...$('f-pick-list').querySelectorAll('li[role=option]:not([aria-disabled=true])')];
+$('f-picker').addEventListener('keydown', (e) => {
+  const all = pickOptions();
+  const i = all.indexOf(document.activeElement);
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePicker(); $('f-place').focus(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); all[i < 0 ? 0 : (i + 1) % all.length]?.focus(); }
+  else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (i <= 0) $('f-pick-search').focus(); else all[i - 1].focus();
+  } else if (e.key === 'Enter' || (e.key === ' ' && i >= 0)) {
+    // Never submits the form from in here: Enter chooses the focused row, in the search field the first match.
+    e.preventDefault();
+    (i >= 0 ? all[i] : all[0])?.click();
+  }
+});
 
 $('add').onclick = () => openItem(null);
 const backToList = () => { editing = null; dropDraft(); loadList(); };
@@ -587,8 +670,7 @@ async function restoreDraft() {
     $('f-uris').replaceChildren(...((d.item.uris.length ? d.item.uris : [{ uri: '' }]).map((u) => uriRow(u.uri, u.match))));
   } else {
     await openItem(null, d.item);
-    placement = d.placement;
-    $('f-where').textContent = whereText(d.placement);
+    setPlacement(d.placement, true);
   }
   fromPending = d.fromPending;
   status(t('draftRestored'));

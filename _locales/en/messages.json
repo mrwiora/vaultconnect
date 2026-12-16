@@ -1205,5 +1205,55 @@
   },
   "managedUnavailable": {
     "message": "Managed settings could not be read. The last values the browser provided are still in effect."
+  },
+  "saveTo": {
+    "message": "Save to"
+  },
+  "saveToChange": {
+    "message": "Change…"
+  },
+  "saveToSearch": {
+    "message": "Search or type a new folder name"
+  },
+  "saveToOwner": {
+    "message": "Owner"
+  },
+  "saveToFolder": {
+    "message": "Folder"
+  },
+  "saveToCollections": {
+    "message": "Collections in $ORG$",
+    "placeholders": {
+      "org": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveToNewFolder": {
+    "message": "New folder \"$NAME$\"",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveToVisible": {
+    "message": "Visible to the members of $ORG$ with access to the chosen collections.",
+    "placeholders": {
+      "org": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveToNeedCollection": {
+    "message": "Choose at least one collection of $ORG$.",
+    "placeholders": {
+      "org": {
+        "content": "$1"
+      }
+    }
+  },
+  "done": {
+    "message": "Done"
   }
 }

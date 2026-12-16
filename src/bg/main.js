@@ -238,7 +238,8 @@ function editDraftOf(d) {
     item: { name: str(i.name, 1024), username: str(i.username, 1024), password: str(i.password, 4096), totp: str(i.totp, 4096),
       notes: str(i.notes), uris, favorite: i.favorite === true },
     placement: { organizationId: typeof p.organizationId === 'string' ? p.organizationId : null,
-      collectionIds: (Array.isArray(p.collectionIds) ? p.collectionIds : []).filter((x) => typeof x === 'string').slice(0, 100) },
+      collectionIds: (Array.isArray(p.collectionIds) ? p.collectionIds : []).filter((x) => typeof x === 'string').slice(0, 100),
+      folderId: typeof p.folderId === 'string' ? p.folderId : null, newFolder: str(p.newFolder, 200) },
     fromPending: typeof d.fromPending === 'string' ? d.fromPending : false,
   };
 }
