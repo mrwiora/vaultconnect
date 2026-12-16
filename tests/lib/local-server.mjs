@@ -52,20 +52,26 @@ async function makeCertificates() {
 
 /** Start the container; returns { url, name, caFile, spki, env, stop() } (env: what the suites need to trust it). */
 export async function startServer({ log = () => {} } = {}) {
-  const port = await freePort();
-  const url = `https://${HOST}:${port}`;
-  const name = `vaultconnect-test-${port}`;
   const certs = await makeCertificates();
   // This process (account setup) trusts the CA; the suites get it through NODE_EXTRA_CA_CERTS.
   tls.setDefaultCACertificates([...tls.getCACertificates('default'), await readFile(certs.caFile, 'utf8')]);
-  await run('docker', ['run', '-d', '--rm', '--name', name, '-p', `127.0.0.1:${port}:80`, '-p', `[::1]:${port}:80`, // both loopbacks
-    '-v', `${certs.dir}:/ssl:ro`, '-e', 'ROCKET_TLS={certs="/ssl/server.pem",key="/ssl/server.key"}',
-    '-e', `DOMAIN=${url}`, // WebAuthn (2FA) is bound to this origin
-    '-e', 'SIGNUPS_ALLOWED=true', '-e', 'SIGNUPS_VERIFY=false',
-    '-e', 'LOGIN_RATELIMIT_SECONDS=1', '-e', 'LOGIN_RATELIMIT_MAX_BURST=1000',
-    '-e', 'UNAUTHENTICATED_RATELIMIT_SECONDS=1', '-e', 'UNAUTHENTICATED_RATELIMIT_MAX_BURST=1000', // prelogin and the like
-    '-e', 'I_REALLY_WANT_VOLATILE_STORAGE=true', // no volume: everything goes with the container
-    IMAGE]);
+  // A free port can be taken by another test run between probing it and Docker binding it: try another one.
+  let port, url, name;
+  for (let attempt = 1; ; attempt++) {
+    port = await freePort();
+    url = `https://${HOST}:${port}`;
+    name = `vaultconnect-test-${port}-${process.pid}`;
+    try {
+      await startContainer(name, port, url, certs);
+      break;
+    } catch (e) {
+      await run('docker', ['rm', '-f', name]).catch(() => {});
+      if (attempt >= 3 || !/port is already allocated|address already in use/i.test(String(e.stderr ?? e.message))) {
+        await rm(certs.dir, { recursive: true, force: true });
+        throw e;
+      }
+    }
+  }
   const stop = async () => { await run('docker', ['rm', '-f', name]).catch(() => {}); await rm(certs.dir, { recursive: true, force: true }); };
   const env = { NODE_EXTRA_CA_CERTS: certs.caFile, VAULTCONNECT_TEST_CA: certs.caFile, VAULTCONNECT_TEST_SPKI: certs.spki };
   for (let i = 0; i < 120; i++) {
@@ -76,6 +82,17 @@ export async function startServer({ log = () => {} } = {}) {
   const { stdout } = await run('docker', ['logs', '--tail', '20', name]).catch(() => ({ stdout: '' }));
   await stop();
   throw new Error(`local Vaultwarden did not start:\n${stdout}`);
+}
+
+function startContainer(name, port, url, certs) {
+  return run('docker', ['run', '-d', '--rm', '--name', name, '-p', `127.0.0.1:${port}:80`, '-p', `[::1]:${port}:80`, // both loopbacks
+    '-v', `${certs.dir}:/ssl:ro`, '-e', 'ROCKET_TLS={certs="/ssl/server.pem",key="/ssl/server.key"}',
+    '-e', `DOMAIN=${url}`, // WebAuthn (2FA) is bound to this origin
+    '-e', 'SIGNUPS_ALLOWED=true', '-e', 'SIGNUPS_VERIFY=false',
+    '-e', 'LOGIN_RATELIMIT_SECONDS=1', '-e', 'LOGIN_RATELIMIT_MAX_BURST=1000',
+    '-e', 'UNAUTHENTICATED_RATELIMIT_SECONDS=1', '-e', 'UNAUTHENTICATED_RATELIMIT_MAX_BURST=1000', // prelogin and the like
+    '-e', 'I_REALLY_WANT_VOLATILE_STORAGE=true', // no volume: everything goes with the container
+    IMAGE]);
 }
 
 async function json(res, what) {
