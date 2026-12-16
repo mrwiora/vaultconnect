@@ -61,8 +61,9 @@ From source (no build step: this folder is the extension, for both browsers):
 node tools/build.mjs
 ```
 
-This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
-folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
+This writes `dist/vaultconnect-<version>-chrome.zip`, `dist/vaultconnect-<version>-firefox.xpi` and
+`dist/SHA256SUMS` (the `dist/` folder is cleared first; the build fails if a file named in `manifest.json` is
+missing from a package). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
 `package.json` the same (three-part, e.g. `0.1.0`).
 
 **Nix** (flake, XPI for Firefox/LibreWolf, Node 24 in the build):
@@ -608,6 +609,21 @@ twin) adds a temporary security key to the account and removes it again; on a re
 the account already has keys.
 
 </details>
+
+### Releases
+
+Raise `version` in `manifest.json` and `package.json`, merge, then push a tag `vX.Y.Z` that matches it:
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` then checks that the tag (without `v`) equals `manifest.json`'s version (and
+`package.json`'s), runs `node --test` (not the Docker end-to-end suites), builds with `node tools/build.mjs` and
+creates a GitHub Release with generated notes and three files: the Chromium zip, the Firefox XPI and
+`SHA256SUMS`. The packages are unsigned and are not uploaded to any store. The job uses only `actions/checkout`
+and `actions/setup-node` (pinned to commit SHAs), the preinstalled `gh` and the built-in `GITHUB_TOKEN` with
+`contents: write`.
 
 ## Licence
 

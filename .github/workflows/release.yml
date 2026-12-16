@@ -1,0 +1,66 @@
+---
+name: Release
+
+# A pushed version tag (v0.2.0, ...) becomes a GitHub Release with the
+# unsigned packages from tools/build.mjs and their checksums.
+"on":
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Tag matches manifest.json
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          manifest=$(node -p "require('./manifest.json').version")
+          package=$(node -p "require('./package.json').version")
+          if [ "${TAG#v}" != "$manifest" ]; then
+            echo "::error::Tag $TAG does not match manifest.json version $manifest"
+            exit 1
+          fi
+          if [ "$package" != "$manifest" ]; then
+            echo "::error::package.json version $package differs from manifest.json $manifest"
+            exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        run: node --test
+
+      - name: Package
+        run: |
+          node tools/build.mjs
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "VaultConnect $VERSION" \
+            --verify-tag \
+            --generate-notes \
+            "dist/vaultconnect-$VERSION-chrome.zip" \
+            "dist/vaultconnect-$VERSION-firefox.xpi" \
+            dist/SHA256SUMS
