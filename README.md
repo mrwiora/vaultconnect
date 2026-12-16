@@ -502,7 +502,7 @@ vaultconnect/
 
 **③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
 `passkey-bridge.js` (isolated world), which forwards them to the background; anything VaultConnect declines goes to
-the browser unchanged. `page.js` (on-page key): closed Shadow DOM; clickjacking checks with IntersectionObserver v2 (Chrome),
+the browser unchanged. `page.js` (on-page key): closed Shadow DOM; the key follows its field and is shown only while the field rests (a moving field hides it and closes the list); clickjacking checks with IntersectionObserver v2 (Chrome),
 `checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers).
 
 **④ Pages**: plain HTML/CSS, SVG icons inline in `ui/icons.js`, text via `chrome.i18n`, messages to the
