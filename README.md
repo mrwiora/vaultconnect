@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  Chrome · Chromium · Firefox &nbsp;|&nbsp; 160 KB package &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
+  Chrome · Chromium · Firefox &nbsp;|&nbsp; package under 500 KB &nbsp;|&nbsp; no framework, one dependency &nbsp;|&nbsp; AGPL-3.0<br>
   <a href="https://github.com/mrwiora/vaultconnect">github.com/mrwiora/vaultconnect</a>
 </p>
 
 ---
 
 VaultConnect is a browser extension for Vaultwarden that focuses on the everyday tasks of a password manager:
-finding a login, filling it and saving new or changed credentials. It is designed for a small footprint and a
-minimal attack surface: no framework, a single vendored dependency, no decrypted data on disk and no scripts in web
-pages unless an on-page feature is explicitly enabled.
+finding a login, filling it and saving new or changed credentials. It is designed for a small footprint (the
+package stays under 500 KB) and a minimal attack surface: no framework, a single vendored dependency, no decrypted
+data on disk and no scripts in web pages unless an on-page feature is explicitly enabled.
 
 > VaultConnect is an independent project and is not affiliated with Bitwarden, Inc. or the Vaultwarden project.
 
@@ -321,7 +321,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 | JavaScript | 17.9 MB | 0.32 MB |
 | WebAssembly | 16.7 MB | embedded in hash-wasm's 30 KB |
 | Translations | 20.8 MB, 64 languages | 26 KB, English |
-| Package | – | 160 KB |
+| Package | – | 160 KB (0.2.0: 244 KB, of which 51 KB is the Public Suffix List; the budget is under 500 KB) |
 
 **Performance** (what has to load; not timed)
 
