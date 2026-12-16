@@ -612,15 +612,19 @@ the account already has keys.
 
 ### Releases
 
-Raise `version` in `manifest.json` and `package.json`, merge, then push a tag `vX.Y.Z` that matches it:
+Raise `version` in `manifest.json` and `package.json`, merge, then push a tag `X.Y.Z` (or `vX.Y.Z`) that matches
+it, or create the release with that new tag on GitHub ("Draft a new release"):
 
 ```
-git tag v0.2.0 && git push origin v0.2.0
+git tag 0.2.0 && git push origin 0.2.0
 ```
+
+A release created on GitHub gets the packages added to it. For a tag whose release exists without packages
+already, run the workflow by hand: Actions → Release → "Run workflow" with the tag.
 
 `.github/workflows/release.yml` then checks that the tag (without `v`) equals `manifest.json`'s version (and
 `package.json`'s), runs `node --test` (not the Docker end-to-end suites), builds with `node tools/build.mjs` and
-creates a GitHub Release with generated notes and three files: the Chromium zip, the Firefox XPI and
+creates the GitHub Release with generated notes (or adds to the existing one) three files: the Chromium zip, the Firefox XPI and
 `SHA256SUMS`. The packages are unsigned and are not uploaded to any store. The job uses only `actions/checkout`
 and `actions/setup-node` (pinned to commit SHAs), the preinstalled `gh` and the built-in `GITHUB_TOKEN` with
 `contents: write`.
