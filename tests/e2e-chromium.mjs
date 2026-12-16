@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import http from 'node:http';
 import { encryptNewLogin } from '../src/core/vault.js';
+import { encrypt } from '../src/core/crypto.js';
 import { retryLogin } from './lib/ratelimit.mjs';
 import { credentials, reporter, extensionCopy, secondClient } from './lib/common.mjs';
 import { launchChromium, profileIn } from './lib/chromium.mjs';
@@ -27,8 +28,43 @@ const cspPage = `<!doctype html><title>csp login</title><body style="margin:40px
 <br><button id=go type=submit style="width:120px;height:32px">Sign in</button></form>`;
 const srv = http.createServer((q, r) => {
   r.setHeader('content-type', 'text/html');
+  // A login form submitted by GET lands on a "signed in" page without a login form, unless the password starts with
+  // "wrong": then the login form comes back, as after a failed login.
+  const sent = new URL(q.url, 'http://fixture').searchParams;
+  const sentPw = sent.get('password') ?? sent.get('passwd');
+  if (sentPw && !sentPw.startsWith('wrong')) { r.end('<!doctype html><title>signed in</title><body>Signed in'); return; }
   const form = `<form action="/x"><input id=u name=username autocomplete=username style="width:300px;height:32px">
     <br><input id=p type=password name=password autocomplete=current-password style="width:300px;height:32px"></form>`;
+  // A sign-in step sliding in (as Microsoft's sign-in does) whose code field is focused while it still moves and
+  // widens once its styles apply.
+  if (q.url.startsWith('/otp-slide')) {
+    r.end(`<!doctype html><style>
+      @keyframes slide { from { transform: translateX(260px) } to { transform: none } }
+      #step.in { animation: slide 700ms ease-out both }
+      #otc { width: 90px; height: 32px; transition: width 500ms 300ms }
+      #otc.wide { width: 300px }</style>
+      <body style="margin:40px"><form><div id=step><input id=otc name=otc autocomplete=one-time-code inputmode=numeric maxlength=6></div></form>
+      <script>window.start = () => { const c = document.getElementById('otc');
+        document.getElementById('step').classList.add('in'); c.classList.add('wide'); c.focus(); };</script>`);
+    return;
+  }
+  // A login without a form (single-page app) next to an unrelated password field in another section of the same app.
+  // Signing in replaces the app's content.
+  if (q.url.startsWith('/formless')) {
+    r.end(`<!doctype html><body style="margin:40px"><div id=app>
+      <div id=card><input id=u name=username style="width:300px;height:32px"><br>
+        <input id=p type=password name=password style="width:300px;height:32px"><br>
+        <button id=go type=button style="height:32px">Sign in</button></div>
+      <div id=other style="margin-top:20px"><input id=op type=password value="unrelated-pw" style="width:300px;height:32px"></div></div>
+      <script>document.getElementById('go').onclick = () => setTimeout(() => { document.getElementById('app').textContent = 'Signed in'; }, 300);</script>`);
+    return;
+  }
+  // A password field outside any form, next to a button that looks like a login button.
+  if (q.url.startsWith('/continue-outside-form')) {
+    r.end(`<!doctype html><body style="margin:40px"><input id=p type=password value="outside-pw" style="width:300px;height:32px">
+      <button id=go type=button style="height:32px">Continue</button></body>`);
+    return;
+  }
   // Attack pages (clickjacking / harvesting)
   if (q.url.startsWith('/jack-opacity')) { r.end(`<!doctype html><style>html{opacity:.02}</style><body style="margin:40px">${form}`); return; }
   if (q.url.startsWith('/jack-overlay')) {
@@ -93,6 +129,98 @@ const srv = http.createServer((q, r) => {
       <br><input id=e type=email name=identifier style="width:300px;height:32px"></form>`);
     return;
   }
+  // A PIN field whose label text names another custom field: placeholder and aria-label are the page's free text
+  // and never select a custom field (only id and name do).
+  if (q.url.startsWith('/efile-label')) {
+    r.end(`<!doctype html><title>efile</title><body style="margin:40px"><form action="/x">
+      <input id=u name=username style="width:300px;height:32px"><br>
+      <input id=p name=passwd type=password style="width:300px;height:32px"><br>
+      <input id=pc name=passcode type=password placeholder="Recovery code" aria-label="Recovery code" style="width:120px;height:32px"></form>`);
+    return;
+  }
+  // A court e-filing style login: a PIN is a second secret field next to the password, not the password.
+  if (q.url.startsWith('/efile')) {
+    r.end(`<!doctype html><title>efile</title><body style="margin:40px"><form action="/x">
+      <b>Username:</b> <input id=u name=username maxlength=15 style="width:300px;height:32px"><br>
+      <b>Password:</b> <input id=p name=passwd type=password style="width:300px;height:32px"><br>
+      <b>Pin:</b> <input id=pin name=pin type=password size=6 maxlength=6 style="width:80px;height:32px"><br>
+      <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
+    return;
+  }
+  // An explicit code field and PIN in one login form.
+  if (q.url.startsWith('/otp-pin')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=p name=passwd type=password style="width:300px;height:32px">
+      <input id=pin name=pin type=password style="width:80px;height:32px">
+      <input id=otp name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
+  // A search box outside the login form must not take the username.
+  if (q.url.startsWith('/search-login')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=search><input id=s name=q type=text style="width:300px;height:32px"></form>
+      <form id=login><input id=u name=field1 type=text style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px"></form>`);
+    return;
+  }
+  // Two code-only forms (no focus, no password): split boxes must come from one form.
+  if (q.url.startsWith('/otp-two-forms-boxes')) {
+    const boxes = (p) => [1,2,3,4,5,6].map((i) => `<input id=${p}${i} name=otp${i} inputmode=numeric maxlength=1 style="width:30px;height:32px">`).join('');
+    r.end(`<!doctype html><body style="margin:40px"><form>${boxes('a')}</form><form>${boxes('b')}</form>`);
+    return;
+  }
+  // A code-only step in a second form without a password: its username stays in that form.
+  if (q.url.startsWith('/otp-second')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=otp2 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
+  // Two forms with a PIN and a code field each: the code belongs to the form the fill was invoked from.
+  if (q.url.startsWith('/two-forms-otp')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px">
+        <input id=pin name=pin type=password style="width:80px;height:32px">
+        <input id=otp1 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=p2 name=passwd type=password style="width:300px;height:32px">
+        <input id=pin2 name=pin type=password style="width:80px;height:32px">
+        <input id=otp2 name=login_otp inputmode=numeric maxlength=6 style="width:120px;height:32px"></form>`);
+    return;
+  }
+  // Two independent login forms: invoking the fill from the PIN in the second must fill the second only.
+  if (q.url.startsWith('/two-forms')) {
+    r.end(`<!doctype html><body style="margin:40px">
+      <form id=f1><input id=u name=username style="width:300px;height:32px">
+        <input id=p name=passwd type=password style="width:300px;height:32px">
+        <input id=pin name=pin type=password style="width:80px;height:32px"></form>
+      <form id=f2><input id=u2 name=username style="width:300px;height:32px">
+        <input id=p2 name=passwd type=password style="width:300px;height:32px">
+        <input id=pin2 name=pin type=password style="width:80px;height:32px"></form>`);
+    return;
+  }
+  // A PIN-only login (no password field) stays a password; a hidden password field does not make a PIN an extra.
+  if (q.url.startsWith('/pin-only')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-primary-filled')) {
+    r.end(`<!doctype html><body style="margin:40px"><form onsubmit="this.hidden = true; return false"><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
+      <input id=p name=passwd type=password value="hidden-old" style="display:none">
+      <input id=go type=submit value=" Enter " style="width:120px;height:32px"></form>`);
+    return;
+  }
+  if (q.url.startsWith('/hidden-primary')) {
+    r.end(`<!doctype html><body style="margin:40px"><form><input id=u name=username style="width:300px;height:32px">
+      <br><input id=pin name=pin type=password maxlength=6 style="width:80px;height:32px">
+      <input id=p name=passwd type=password style="display:none"></form>`);
+    return;
+  }
   if (q.url.startsWith('/csp')) { r.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; form-action 'self'"); r.end(cspPage); return; }
   r.end(page);
 }).listen(0, '127.0.0.1');
@@ -107,6 +235,15 @@ try {
   check('extension loaded', !!extId, extId);
 
   const msg = (s, type, payload = {}) => evalIn(s, `chrome.runtime.sendMessage(${JSON.stringify({ type, ...payload })})`);
+  // The "+" comes once the login form is gone: the background looks at the tab a few times after the submit.
+  const waitPending = async (s, pred, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const r = await msg(s, 'pending');
+      if (pred(r.data) || Date.now() > end) return r;
+      await new Promise((res) => setTimeout(res, 200));
+    }
+  };
 
   const opts = await open(`chrome-extension://${extId}/src/options/options.html`);
   check('options page renders i18n', (await evalIn(opts, `document.querySelector('h2').textContent`)) === 'Account');
@@ -138,6 +275,10 @@ try {
   const t0 = Date.now();
   r = await retryLogin(() => msg(opts, 'login', { server, email, password }));
   check('login + sync', r.ok && r.data.ok, r.ok ? `${r.data.items} logins, ${Date.now() - t0} ms` : r.error);
+  // The debug log is a ring buffer (500 entries): assert the login requests now, before the suite evicts them.
+  const earlyLog = (await msg(opts, 'debugLog')).data?.entries ?? [];
+  const earlyMissing = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token'].filter((x) => !JSON.stringify(earlyLog).includes(x));
+  check('debug log records the login requests', earlyMissing.length === 0, earlyMissing.join(', ') || `${earlyLog.length} entries`);
 
   r = await msg(opts, 'status');
   check('status: unlocked', r.ok && r.data.unlocked);
@@ -431,6 +572,17 @@ try {
   r = await msg(opts, 'save', { item: { name: 'Key test', username: 'key-user', password: 'key-pw', totp: 'JBSWY3DPEHPK3PXP', uris: [{ uri: '127.0.0.1' }], favorite: true } }); // favourite: first in the on-page list, whatever else the account holds
   if (r.ok) created.push(r.data.id);
   const keyItemId = r.data?.id;
+  // The site's extra secret field lives in a hidden custom field named after the input ("pin").
+  const ore = await otherDevice();
+  const efileId = (await ore.api.createCipher({
+    type: 1, encryptedFor: ore.userId,
+    name: await encrypt('Site e-file', ore.userKey), favorite: true,
+    login: { username: await encrypt('efile-user', ore.userKey), password: await encrypt('efile-pw', ore.userKey), uris: [{ uri: await encrypt('127.0.0.1', ore.userKey), match: null }] },
+    fields: [{ type: 1, name: await encrypt('pin', ore.userKey), value: await encrypt('907413', ore.userKey) },
+      { type: 1, name: await encrypt('Recovery code', ore.userKey), value: await encrypt('RC-5521-0098', ore.userKey) }],
+  })).id;
+  created.push(efileId);
+  await msg(opts, 'sync');
   r = await msg(opts, 'setSettings', { settings: { keyInFields: true, savePrompt: true } });
   check('on-page features enabled (script registered)', r.ok && r.data.onPageActive === true, JSON.stringify(r.data ?? r.error));
 
@@ -438,11 +590,12 @@ try {
   const pg = await open(cspUrl);
   await cdp('Target.activateTarget', { targetId: pg.targetId });
   await new Promise((res) => setTimeout(res, 600));
-  const mouse = async (x, y) => {
+  const clickOn = async (s, x, y) => {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, pg.sessionId);
+      await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, s.sessionId);
     }
   };
+  const mouse = (x, y) => clickOn(pg, x, y);
   // Username field focused: nothing until focus; key appears inside the field
   const rectOf = (id) => evalIn(pg, `(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height }; })()`);
   const noUiBefore = await evalIn(pg, `!document.querySelector('vaultconnect-ui')`);
@@ -535,6 +688,205 @@ try {
   v = await keyboardFill('/jack-transform', [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]);
   check('keyboard: list moved out of view by the page: nothing filled', v[0] === '' && v[1] === '', JSON.stringify(v));
 
+  // Extra secret field (court e-filing PIN): filled from the hidden custom field by name, never taken for the
+  // password, and never the target of "Generate strong password".
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    const vals = () => evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pin').value]`);
+    let ev = await vals();
+    check('extra field: page starts empty', ev.join('|') === '||', JSON.stringify(ev));
+
+    // A login without a custom field for the PIN still fills username and password, and does not fail.
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: no matching custom field, the PIN stays empty', r.ok && ev[0] === 'key-user' && ev[1] === 'key-pw' && ev[2] === '', JSON.stringify({ r: r.data ?? r.error, ev }));
+
+    r = await msg(opts, 'fill', { id: efileId });
+    ev = await vals();
+    check('extra field: username, password and PIN filled from the matching custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '907413', JSON.stringify({ r: r.data ?? r.error, ev }));
+
+    // Switching to a login without a custom PIN clears the PIN VaultConnect filled, but not one the user typed.
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: switching logins clears the PIN this extension filled', r.ok && ev[0] === 'key-user' && ev[2] === '', JSON.stringify(ev));
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('pin').value = '7777', true)`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: a PIN the user typed is not cleared', r.ok && ev[2] === '7777', JSON.stringify(ev));
+
+    // Dynamic forms hide the password between steps: cleanup still follows the authentication scope.
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').focus(), true)`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    ev = await vals();
+    check('extra field: the stale PIN is cleared even when the password field is hidden', r.ok && ev[2] === '', JSON.stringify(ev));
+    await evalIn(t, `(document.getElementById('p').style.display = '', true)`);
+
+    // The PIN is a login field, not a "new password": the menu on it offers the login, not a generated password.
+    await evalIn(t, `(document.getElementById('u').value = '', document.getElementById('p').value = '', document.getElementById('pin').value = '', true)`);
+    const rp = await evalIn(t, `(() => { const r = document.getElementById('pin').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: rp.left + 10, y: rp.top + rp.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 600));
+    const vk = { ArrowDown: 40, Enter: 13 };
+    for (const [key, alt, waitBefore] of [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['ArrowDown', false, 200], ['Enter', false, 200]]) {
+      await new Promise((res) => setTimeout(res, waitBefore));
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0, ...(key === 'Enter' ? { text: '\r' } : {}) }, t.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0 }, t.sessionId);
+    }
+    await new Promise((res) => setTimeout(res, 800));
+    ev = await vals();
+    check('extra field: the key menu on the PIN fills the login instead of a generated password', ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '907413', JSON.stringify(ev));
+
+    // Save prompt: the PIN typed on the page is not the password VaultConnect offers to store.
+    await evalIn(t, `(document.getElementById('p').value = 'efile-pw-2', document.getElementById('pin').value = '9999', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    r = await waitPending(opts, (d) => d?.kind === 'update');
+    check('extra field: save prompt offers the changed password', r.data?.kind === 'update' && r.data.id === efileId, JSON.stringify(r.data ?? r.error));
+    const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('extra field: the draft password is the password field, not the PIN', d.data?.password === 'efile-pw-2', JSON.stringify(d.data ?? d.error));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A PIN field labelled like another custom field ("Recovery code" in placeholder and aria-label): not filled.
+  {
+    const t = await open(loginUrl.replace('/login', '/efile-label'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: efileId });
+    const ev = await evalIn(t, `[document.getElementById('u').value, document.getElementById('p').value, document.getElementById('pc').value]`);
+    check('extra field: placeholder / aria-label never select a custom field', r.ok && ev[0] === 'efile-user' && ev[1] === 'efile-pw' && ev[2] === '',
+      JSON.stringify({ r: r.data ?? r.error, ev }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Dynamic form with the password hidden: the PIN this extension filled is not offered for saving.
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: efileId });
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('dynamic form: a filled PIN is not offered as the saved password', r.ok && r.data === null, JSON.stringify(r.data ?? r.error));
+    if (r.data?.token) await msg(opts, 'pendingDismiss', { token: r.data.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Recognized but not autofilled PIN, typed by hand, with the password hidden: not offered for saving.
+  {
+    const t = await open(loginUrl.replace('/login', '/efile'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    r = await msg(opts, 'fill', { id: keyItemId }); // no custom field for this PIN
+    const pinEmpty = await evalIn(t, `document.getElementById('pin').value`);
+    await evalIn(t, `(document.getElementById('p').style.display = 'none', document.getElementById('pin').value = '1234', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await msg(opts, 'pending');
+    check('dynamic form: a manually typed PIN is not offered as the saved password', pinEmpty === '' && r.ok && r.data === null, JSON.stringify({ pinEmpty, pending: r.data ?? r.error }));
+    if (r.data?.token) await msg(opts, 'pendingDismiss', { token: r.data.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // Invoked from the PIN in the second of two forms: that form is filled, not the first one.
+  {
+    const t = await open(loginUrl.replace('/login', '/two-forms'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin2').focus()`);
+    r = await msg(opts, 'fill', { id: efileId });
+    const got = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: filling from the second PIN fills the second form only', r.ok && got.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, got }));
+    await evalIn(t, `(document.getElementById('u2').focus(), document.getElementById('u2').value = '', document.getElementById('p2').value = '', document.getElementById('pin2').value = '', true)`);
+    r = await msg(opts, 'fill', { id: efileId });
+    const userGot = await evalIn(t, `[...['u','p','pin','u2','p2','pin2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: a focused username selects its form too', r.ok && userGot.join('|') === '|||efile-user|efile-pw|907413', JSON.stringify({ r: r.data ?? r.error, userGot }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A code field in a password-less form keeps the username in that form.
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-second'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('otp2').focus()`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[...['u','p','u2','otp2'].map((id) => document.getElementById(id).value)]`);
+    check('OTP-only form: username and code stay in the focused form', r.ok && got[0] === '' && got[2] === 'key-user' && /^\d{6}$/.test(got[3]), JSON.stringify({ r: r.data ?? r.error, got }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A one-time code goes into the form the fill was invoked from, not the first code field on the page.
+  {
+    const t = await open(loginUrl.replace('/login', '/two-forms-otp'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin2').focus()`);
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[...['u','p','pin','otp1','u2','p2','pin2','otp2'].map((id) => document.getElementById(id).value)]`);
+    check('two forms: the one-time code goes to the selected form', r.ok && got[3] === '' && /^\d{6}$/.test(got[7]) && got[4] === 'key-user' && got[5] === 'key-pw', JSON.stringify({ r: r.data ?? r.error, got }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // No focus, two code-only forms: one form gets the digits, the other stays empty.
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-two-forms-boxes'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    const code = async () => (await msg(opts, 'secret', { id: keyItemId, field: 'totp' })).data?.value;
+    const before = await code();
+    r = await msg(opts, 'fill', { id: keyItemId });
+    const got = await evalIn(t, `[1,2,3,4,5,6].map((i) => [document.getElementById('a'+i).value, document.getElementById('b'+i).value])`);
+    const after = await code();
+    const joined = got.map(([a]) => a).join('');
+    check('no focus: split code boxes stay in one form', r.ok && got.every(([a, b]) => /^\d$/.test(a) && b === '') && [before, after].includes(joined), JSON.stringify({ got, before, after }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A PIN next to a hidden password field: the key menu still offers the login, never a generated password.
+  {
+    const t = await open(loginUrl.replace('/login', '/hidden-primary'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `document.getElementById('pin').focus()`);
+    await new Promise((res) => setTimeout(res, 600));
+    const vk = { ArrowDown: 40, Enter: 13 };
+    for (const [key, alt, waitBefore] of [['ArrowDown', true, 0], ['ArrowDown', false, 700], ['Enter', false, 200]]) {
+      await new Promise((res) => setTimeout(res, waitBefore));
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0, ...(key === 'Enter' ? { text: '\r' } : {}) }, t.sessionId);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk[key], modifiers: alt ? 1 : 0 }, t.sessionId);
+    }
+    await new Promise((res) => setTimeout(res, 700));
+    const got = await evalIn(t, `[document.getElementById('u').value, document.getElementById('pin').value]`);
+    check('hidden password: the PIN menu fills the login, no generated password', got[0] === 'key-user' && got[1] === 'key-pw', JSON.stringify(got));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // PIN-only login with a populated hidden password: the save prompt captures the visible PIN, not the hidden field.
+  {
+    const t = await open(loginUrl.replace('/login', '/hidden-primary-filled'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 500));
+    await evalIn(t, `(document.getElementById('u').value = 'hidden-view', document.getElementById('pin').value = 'p1n2', true)`);
+    const gb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: gb.left + 20, y: gb.top + gb.h / 2, button: 'left', clickCount: 1 }, t.sessionId);
+    r = await waitPending(opts, (d) => d?.kind === 'add');
+    check('hidden password: save prompt offered for the typed PIN login', r.data?.kind === 'add' && r.data.username === 'hidden-view', JSON.stringify(r.data ?? r.error));
+    const d = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('hidden password: the draft password is the visible PIN, not the hidden field', d.data?.password === 'p1n2', JSON.stringify(d.data ?? d.error));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
   // On-page key on an item that asks for the master password again: nothing is filled in the page; VaultConnect's
   // popup opens, asks, and then fills the page the key was used on.
   {
@@ -599,6 +951,13 @@ try {
     ['/amazon-email', 'ap_email', ['ap_email', 'ap-credential-autofill-hint'], ['key-user', '']],
     // Only the webauthn marker says it is the username field (no name, label or type hint).
     ['/webauthn-only', 'k', ['k'], ['key-user']],
+    // A PIN-only login is still a password; an invisible password field is not a primary credential.
+    ['/pin-only', 'pin', ['u', 'pin'], ['key-user', 'key-pw']],
+    ['/hidden-primary', 'pin', ['u', 'pin', 'p'], ['key-user', 'key-pw', '']],
+    // A focused search box in another form must not take the username.
+    ['/search-login', 's', ['s', 'u', 'p'], ['', 'key-user', 'key-pw']],
+    // Explicit code and PIN in one form: username, password and code, the PIN stays empty without a custom field.
+    ['/otp-pin', 'pin', ['u', 'p', 'pin', 'otp'], ['key-user', 'key-pw', '', /^\d{6}$/]],
   ]) {
     const t = await open(loginUrl.replace('/login', path));
     await cdp('Target.activateTarget', { targetId: t.targetId });
@@ -616,7 +975,8 @@ try {
   await evalIn(pg, `document.getElementById('u').value = 'brand-new-user'; document.getElementById('p').value = 'brand-new-pw';`);
   let br = await rectOf('go');
   await mouse(br.left + 20, br.top + br.h / 2);
-  await new Promise((res) => setTimeout(res, 1200));
+  await cdp('Target.activateTarget', { targetId: pg.targetId });
+  await waitPending(opts, (d) => d?.kind === 'add');
   let tabId = await tabIdOf();
   const badge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`);
   check('save prompt: toolbar shows +', badge === '+', JSON.stringify(badge));
@@ -640,19 +1000,94 @@ try {
   await msg(opts, 'pendingDismiss', { token: addToken });
   check('save prompt: dismiss clears the +', (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '');
 
+  // A Continue button outside any form must not capture the password field.
+  const outsideUrl = loginUrl.replace('/login', '/continue-outside-form');
+  const outside = await open(outsideUrl);
+  await cdp('Target.activateTarget', { targetId: outside.targetId });
+  await new Promise((res) => setTimeout(res, 600));
+  const go = await evalIn(outside, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+  await clickOn(outside, go.left + 10, go.top + go.h / 2);
+  await new Promise((res) => setTimeout(res, 1000));
+  const outsideTabId = await evalIn(opts, `chrome.tabs.query({}).then(ts => ts.find(t => t.url?.startsWith(${JSON.stringify(outsideUrl)}))?.id)`);
+  const outsideBadge = await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${outsideTabId} })`);
+  check('save prompt: a Continue button outside a form does not capture', outsideBadge === '', JSON.stringify({ badge: outsideBadge, tab: outsideTabId }));
+  await cdp('Target.closeTarget', { targetId: outside.targetId });
+
+  // The key stays at the end of a field that moves and resizes after it was focused (no scroll or resize event).
+  {
+    const t = await open(loginUrl.replace('/login', '/otp-slide'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 600));
+    // While the field slides in there is no key at all (our UI is only there for a field at rest).
+    const midHit = await evalIn(t, `(start(), new Promise((res) => setTimeout(() => { const r = document.getElementById('otc').getBoundingClientRect();
+      res(document.elementFromPoint(r.right - 17, r.top + r.height / 2)?.tagName); }, 250)))`);
+    check('on-page key: not shown while its field moves', midHit !== 'VAULTCONNECT-UI', JSON.stringify(midHit));
+    await new Promise((res) => setTimeout(res, 1400))
+    const kr = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { right: r.right, top: r.top, h: r.height, w: r.width }; })()`);
+    const keyAt = await evalIn(t, `document.elementFromPoint(${kr.right - 17}, ${kr.top + kr.h / 2})?.tagName`);
+    const keyOutside = await evalIn(t, `document.elementFromPoint(${kr.right + 12}, ${kr.top + kr.h / 2})?.tagName`);
+    check('on-page key: follows a code field that slides in and widens after focus', kr.w >= 300 && keyAt === 'VAULTCONNECT-UI' && keyOutside !== 'VAULTCONNECT-UI',
+      JSON.stringify({ kr, keyAt, keyOutside }));
+    // An open list closes when the page moves the field; the key comes back at the new place once it rests.
+    const kb = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { left: r.left, bottom: r.bottom }; })()`);
+    await clickOn(t, kr.right - 17, kr.top + kr.h / 2);
+    await new Promise((res) => setTimeout(res, 600))
+    const listOpen = await evalIn(t, `document.elementFromPoint(${kb.left + 60}, ${kb.bottom + 6 + 6 + 16})?.tagName`);
+    await evalIn(t, `(document.getElementById('step').style.marginTop = '60px', true)`);
+    await new Promise((res) => setTimeout(res, 500))
+    const listAfter = await evalIn(t, `document.elementFromPoint(${kb.left + 60}, ${kb.bottom + 6 + 6 + 16})?.tagName`);
+    const kr2 = await evalIn(t, `(() => { const r = document.getElementById('otc').getBoundingClientRect(); return { right: r.right, top: r.top, h: r.height }; })()`);
+    const keyMoved = await evalIn(t, `document.elementFromPoint(${kr2.right - 17}, ${kr2.top + kr2.h / 2})?.tagName`);
+    check('on-page key: an open list closes when the page moves the field, the key returns at rest',
+      listOpen === 'VAULTCONNECT-UI' && listAfter !== 'VAULTCONNECT-UI' && kr2.top > kr.top && keyMoved === 'VAULTCONNECT-UI', JSON.stringify({ listOpen, listAfter, keyMoved }));
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A login without a form: captured from its own section only, offered once the app signed in.
+  {
+    const t = await open(loginUrl.replace('/login', '/formless'));
+    await cdp('Target.activateTarget', { targetId: t.targetId });
+    await new Promise((res) => setTimeout(res, 600));
+    await evalIn(t, `(document.getElementById('u').value = 'formless-user', document.getElementById('p').value = 'formless-pw', true)`);
+    const fb = await evalIn(t, `(() => { const r = document.getElementById('go').getBoundingClientRect(); return { left: r.left, top: r.top, h: r.height }; })()`);
+    await clickOn(t, fb.left + 10, fb.top + fb.h / 2);
+    r = await waitPending(opts, (d) => d?.kind === 'add');
+    const fd = await msg(opts, 'pendingDraft', { token: r.data?.token });
+    check('save prompt: a login without a form is taken from its own section (not the unrelated field)',
+      r.data?.username === 'formless-user' && fd.data?.password === 'formless-pw', JSON.stringify({ pending: r.data ?? r.error, draft: fd.data?.password ?? fd.error }));
+    await msg(opts, 'pendingDismiss', { token: r.data?.token });
+    await cdp('Target.closeTarget', { targetId: t.targetId });
+  }
+
+  // A failed login (the login form comes back) offers nothing, and the capture is dropped right away.
+  const toLogin = async () => {
+    await evalIn(pg, `(location.href = ${JSON.stringify(cspUrl)}, true)`).catch(() => {});
+    await new Promise((res) => setTimeout(res, 800));
+    await cdp('Target.activateTarget', { targetId: pg.targetId });
+  };
+  await toLogin();
+  await evalIn(pg, `document.getElementById('u').value = 'key-user'; document.getElementById('p').value = 'wrong-pw';`);
+  br = await rectOf('go');
+  await mouse(br.left + 20, br.top + br.h / 2);
+  const candidates = () => evalIn(opts, `chrome.storage.session.get('candidates').then((s) => Object.keys(s.candidates ?? {}).length)`);
+  let waiting = 1;
+  for (let i = 0; i < 25 && waiting; i++) { await new Promise((res) => setTimeout(res, 200)); waiting = await candidates(); }
+  r = await msg(opts, 'pending');
+  check('save prompt: a failed login (form shown again) offers nothing and drops the capture early', waiting === 0 && r.ok && r.data === null
+    && (await evalIn(opts, `chrome.action.getBadgeText({ tabId: ${tabId} })`)) === '', JSON.stringify({ waiting, pending: r.data ?? r.error }));
+
   // Save prompt: changed password for an existing login -> update
-  await new Promise((res) => setTimeout(res, 500));
   await evalIn(pg, `document.getElementById('u').value = 'key-user'; document.getElementById('p').value = 'key-pw-2';`);
   br = await rectOf('go');
   await mouse(br.left + 20, br.top + br.h / 2);
-  await new Promise((res) => setTimeout(res, 1200));
   await cdp('Target.activateTarget', { targetId: pg.targetId });
-  r = await msg(opts, 'pending');
+  r = await waitPending(opts, (d) => d?.kind === 'update');
   check('save prompt: changed password offered as update', r.data?.kind === 'update' && r.data.id === keyItemId, JSON.stringify(r.data ?? r.error));
   const shown = r.data?.token;
   // The page swaps the pending entry after the popup showed it: the shown token no longer applies.
+  await toLogin();
   await evalIn(pg, `(document.getElementById('u').value = 'key-user', document.getElementById('p').value = 'swapped-by-page', document.getElementById('u').form.requestSubmit(document.getElementById('go')), true)`).catch(() => {});
-  await new Promise((res) => setTimeout(res, 1200));
+  await waitPending(opts, (d) => d && d.token !== shown);
   r = await msg(opts, 'pendingUpdate', { token: shown });
   const kept = (await msg(opts, 'secret', { id: keyItemId, field: 'password' })).data?.value;
   check('save prompt: entry swapped by the page after it was shown is not applied', !r.ok && /changed in the meantime/.test(r.error ?? '') && kept === 'key-pw', `${r.error ?? 'applied'} / ${kept}`);
@@ -753,10 +1188,10 @@ try {
   const accessToken = (await decryptTokens())?.accessToken ?? '';
   r = await msg(opts, 'debugLog');
   const logText = JSON.stringify(r.data?.entries ?? []);
-  const expected = ['POST /identity/accounts/prelogin', 'POST /identity/connect/token', 'GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
+  const expected = ['GET /api/sync', 'connected (handshake ok)', 'notification SyncCipherCreate', 'popup → unlock', 'auto-lock'.slice(0, 0) + 'locked', 'page:matches', 'save offer pending'];
   const missing = expected.filter((x) => !logText.includes(x));
   check('debug log records requests, sync, live sync, messages, lock and on-page events', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : `${r.data.entries.length} entries`);
-  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', Hello: '"Hello' };
+  const secrets = { password, email, accessToken: accessToken.slice(0, 40), 'key-pw': 'key-pw', 'key-user': 'key-user', 'brand-new-pw': 'brand-new-pw', 'Key test': 'Key test', 'org-pw': 'org-pw', 'pin-907413': '907413', Hello: '"Hello' };
   const leaked = Object.entries(secrets).filter(([, v]) => v && logText.includes(v)).map(([k]) => k);
   check('debug log contains no passwords, usernames, item names, email or tokens', leaked.length === 0, leaked.length ? `LEAKED: ${leaked.join(', ')}` : 'clean');
   if (process.env.VAULTCONNECT_SCREENSHOT) {

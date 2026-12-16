@@ -59,7 +59,7 @@ export function reporter() {
 export async function extensionCopy({ server, allSites = false, prefix = 'vaultconnect-e2e-', edit } = {}) {
   const work = await mkdtemp(join(tmpdir(), prefix));
   const ext = join(work, 'ext');
-  for (const p of ['manifest.json', '_locales', 'icons', 'src', 'vendor']) await cp(join(root, p), join(ext, p), { recursive: true });
+  for (const p of ['manifest.json', 'managed-schema.json', '_locales', 'icons', 'src', 'vendor']) await cp(join(root, p), join(ext, p), { recursive: true });
   const manifest = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
   const u = new URL(server); // no port in match patterns (Firefox does not accept one)
   manifest.host_permissions = [`${u.protocol}//${u.hostname}/*`, ...(allSites ? ['https://*/*', 'http://*/*'] : [])];

@@ -27,11 +27,11 @@ pages unless an on-page feature is explicitly enabled.
 
 | | |
 |---|---|
-| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields). |
+| **Search and fill** | Search from the popup and fill with Enter, or fill the login for the current page with a keyboard shortcut. A one-time code field gets the login's current TOTP code (also split one-digit fields); a second secret field on the form (a PIN) gets the login's text or hidden custom field named like the field's `id` or `name` (never by its placeholder or label, which the page can word freely); only that custom field is handed to the page. |
 | **Fast startup** | The popup loads about 35 KB of its own script. No script is injected into websites unless an on-page feature is enabled. |
 | **Live sync** | Changes made on other devices appear in the browser within seconds. |
 | **Organisations** | Organisations and collections, with read-only and hidden-password permissions enforced. |
-| **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. |
+| **Organize** | Settings → *Organize*: assign items to folders and collections by drag and drop, move items into, out of and between organisations, manage folders. A new login is placed right in the popup (*Change…*: search, owner, collections, an existing or a new folder); an existing one's *Organize…* opens the tab with it selected. |
 | **Passkeys** | Create and use passkeys. They are stored in the vault in Bitwarden's format and are available in other Bitwarden clients. |
 | **Two-step login** | Authenticator app (TOTP) or FIDO2 security key. |
 | **Unlock with a security key** | Unlock with a FIDO2 security key and its PIN instead of the master password. |
@@ -64,6 +64,136 @@ node tools/build.mjs
 This writes `dist/vaultconnect-<version>-chrome.zip` and `dist/vaultconnect-<version>-firefox.xpi` (the `dist/`
 folder is cleared first). The version is taken from `manifest.json`; keep `version` in `manifest.json` and
 `package.json` the same (three-part, e.g. `0.1.0`).
+
+**Nix** (flake, XPI for Firefox/LibreWolf, Node 24 in the build):
+
+```
+nix build .#vaultconnect-xpi      # XPI at $out/vaultconnect.xpi, extid attribute
+nix build .#vaultconnect-chrome   # Chrome Web Store zip
+```
+
+The flake exposes `packages.<system>.vaultconnect-xpi` (also `default`) and
+`packages.<system>.vaultconnect-chrome`. In your own flake:
+
+```nix
+inputs.vaultconnect.url = "path:/path/to/vaultconnect"; # or github:<fork>/vaultconnect
+inputs.vaultconnect.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+With home-manager, the module installs the XPI into LibreWolf (plus disables signature checks while the XPI is
+unsigned). `vaultconnect.installMethod` chooses how:
+
+- `policy` (default when home-manager installs LibreWolf itself): the enterprise policy `ExtensionSettings`
+  force-installs the XPI from the Nix store. No sideloading preference is changed; the user cannot remove it.
+- `profile` (default with `programs.librewolf.package = null`): the XPI goes into each profile's `extensions/`
+  directory, and `extensions.autoDisableScopes = 14` enables only that profile scope without asking. Add-ons placed
+  in the user, application or system scope still need the user's confirmation (`0` would enable all of them).
+
+```nix
+imports = [ inputs.vaultconnect.homeModules.default ];
+
+programs.librewolf.enable = true;
+programs.librewolf.package = null; # keep a LibreWolf installed elsewhere (then: installMethod "profile")
+vaultconnect.install = true;       # profiles: vaultconnect.profiles = [ "default" ];
+vaultconnect.allowUnsigned = true; # this XPI is unsigned: disables signature checks browser-wide
+```
+
+`vaultconnect.install` installs the extension. Its settings come from the settings page, or from
+`vaultconnect.managed` below for browser-managed values. Secrets (master password, tokens, security keys) are
+never configured through Nix.
+
+The flake builds an unsigned XPI, so it needs `vaultconnect.allowUnsigned = true;`; that switches off add-on
+signature checks for the whole browser, not only for VaultConnect. Prefer a signed build via
+`vaultconnect.package` (or your own policy/signing flow) when sharing the module.
+Existing configurations that relied on the previous default must add `vaultconnect.allowUnsigned = true;`;
+the module warns when the default unsigned XPI is used with signature checks left on.
+
+Without home-manager, use
+`${inputs.vaultconnect.packages.${system}.vaultconnect-xpi}/vaultconnect.xpi` and install it yourself, for example
+in the profile's `extensions/` directory with `xpinstall.signatures.required = false` and
+`extensions.autoDisableScopes = 14`, or with the `ExtensionSettings` policy. `nix flake check` runs the unit tests and checks both packages.
+
+**Managed settings** (browser policy, `storage.managed`):
+
+The extension reads policy values at start-up. Managed settings are enforced (read-only in the settings page);
+`blockedHosts` is added to the user's own list instead of replacing it. Values are never secrets: server,
+email and non-secret preferences only.
+
+Home-manager writes a per-user managed-storage manifest (`~/Library/Application Support/LibreWolf/ManagedStorage/`
+on macOS, `~/.librewolf/managed-storage/` on Linux) and the `3rdparty` policy when it wraps LibreWolf itself:
+
+```nix
+vaultconnect.managed = {
+  server = "https://vault.example.org";
+  email = "user@example.org";
+  lockMinutes = 30;
+  blockedHosts = [ "example.com" ];
+};
+```
+
+Supported keys: `server`, `email`, `lockMinutes` (0–1440), `clipboardSeconds` (0–3600), `liveSync`, `debugLog`,
+`preferKeyUnlock`, `unlockOnStartup`, `blockedHosts`. Restart LibreWolf after a change (Firefox reads managed
+storage at start-up). `blockedHosts` is a union: policy entries cannot be removed in the settings page, and the
+user's own entries survive removing the policy.
+
+The per-user manifest is owned by the user (any program running as the user can change it, so it is a convenience,
+not a security boundary); the `3rdparty` policy is the enforced variant for managed installs.
+With `programs.librewolf.package = null` only the manifest is read: the policy is ignored. The extension never
+writes managed values, so removing the policy restores the user's own settings.
+
+While the browser gives no definitive answer (managed storage still starting, or a read fails), new logins
+depend on whether this browser had a policy before (remembered in the extension's local storage): with one, they
+are refused instead of falling back to an unmanaged server; without one, they proceed as on any ordinary install
+and the policy is read again in the background. A successfully read, non-empty policy is also kept in browser
+session storage, so a restarted background worker preserves enforcement while a later read fails. A definitive
+empty answer (Chrome's `{}`, Firefox's "no manifest") means no policy and clears both.
+
+`blockedHosts` entries may be written with international characters; they are compared in the ASCII (punycode)
+form the browser uses for page addresses.
+
+Without home-manager, use a Firefox `policies.json`:
+
+```json
+{
+  "policies": {
+    "3rdparty": {
+      "Extensions": {
+        "{3f6d1a52-7c4e-4f0b-9a8e-5b2d6c1e9f47}": {
+          "server": "https://vault.example.org",
+          "lockMinutes": 30,
+          "blockedHosts": ["example.com"]
+        }
+      }
+    }
+  }
+}
+```
+
+Chromium reads the same values from its enterprise policy under `3rdparty.extensions.<chrome-extension-id>`
+(the store id, which differs from the Gecko id). Chrome validates the values against `managed-schema.json` and
+applies changes without a restart; Firefox does not need the schema.
+
+- **Linux:** a JSON file in `/etc/chromium/policies/managed/` (Chromium) or `/etc/opt/chrome/policies/managed/`
+  (Chrome), for example `vaultconnect.json`:
+
+  ```json
+  {
+    "3rdparty": {
+      "extensions": {
+        "<chrome-extension-id>": {
+          "server": "https://vault.example.org",
+          "lockMinutes": 30,
+          "blockedHosts": ["example.com"]
+        }
+      }
+    }
+  }
+  ```
+
+- **Windows** (group policy or registry): `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\<chrome-extension-id>\policy`,
+  one value per key (`server` as REG_SZ, `lockMinutes` as REG_DWORD); `blockedHosts` as a subkey with values
+  `1`, `2`, ... Microsoft Edge: `...\Policies\Microsoft\Edge\3rdparty\...`.
+- **macOS:** a configuration profile for `com.google.Chrome.extensions.<chrome-extension-id>` with the same keys.
 
 **2. Log in**
 
@@ -103,6 +233,11 @@ dot means live sync is connected.
   RP IDs must be the page's host itself or its registrable domain (eTLD+1), matching the URL standard.
   Intermediate subdomains are not independent registrable domains and are rejected. Password URI matching uses
   the same pinned Public Suffix List, so a saved host that is a public suffix never extends to sibling sites.
+- **User verification for passkeys:** a website that asks for user verification gets it only after a fresh
+  check: the passkey window asks for the master password or a registered security key, and only then sets the
+  UV flag. Always for `userVerification: "required"`; for `"preferred"` (also the WebAuthn default when a site
+  says nothing) while Settings → *Verify identity when a website prefers it* is on (the default). Switched
+  off, such requests get user presence only (a click on the unlocked vault), and the UV flag stays clear.
 - **Unlock with a security key:** Settings → *Unlock with security key* → **Add security key**. After that the
   locked popup asks for the key first; the master password always works too. In Firefox, unlocking (key or
   master password) always happens in a separate browser window, where Firefox shows its key and PIN prompt.
@@ -152,7 +287,7 @@ No timings were measured, so the figures describe how much code is loaded, not r
 |---|---|---|
 | Servers | Bitwarden cloud, self-hosted Bitwarden, Vaultwarden | built and tested for Vaultwarden (1.37); Bitwarden servers speak the same API and will most probably work, but are untested |
 | Item types | logins, cards, identities, notes, SSH keys and newer types | logins only; other types are left untouched on the server and not shown |
-| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections in the settings' Organize tab; custom fields, attachments and unknown fields are preserved but not editable |
+| Login fields | all, including custom fields and attachments | name, username, password, TOTP, URIs, notes, favourite; folder, owner and collections when adding (popup) and in the settings' Organize tab; text and hidden custom fields fill matching extra fields (for example a PIN) but are not editable here; attachments and unknown fields are preserved |
 | Organisations | full, including policies and enterprise features | collections with read-only / hidden-password permissions; moving personal items in; moving out (to personal or another organisation) as copy and delete, after an explicit confirmation; no policies |
 | Folders | create, rename, delete, move | the same (Organize tab) |
 | Encryption formats | AES-CBC-HMAC (type 2), RSA (3/4), and the new "V2" format (type 7, XChaCha20-Poly1305) | types 2 and 3/4; V2 accounts are detected and refused |
@@ -207,6 +342,12 @@ Vaultwarden server you choose.
   held in memory and discarded when the browser closes.
 - Websites cannot access VaultConnect's pages. On-page features are opt-in; filling requires a genuine click on a
   visible list and only targets visible fields of the matching site.
+- The save prompt (the "+") takes a login only from the form it was typed in or, for a login without a form, from
+  the smallest section around its button that holds the password field (never the whole page, never a section that
+  also holds a form). It offers the login only once it worked: the login form is gone within 10 seconds (a new page
+  without one, or a single-page app removing it). A login form shown again after the submit means a failed login;
+  nothing is offered. These signals come from the page, so they only spare wrong prompts: saving or updating a login
+  always needs your click in the popup.
 - The server's key-derivation settings are checked against minimums and against previously seen values
   (downgrade protection).
 - The Vaultwarden server is trusted for organisations (organisation keys and shared items); VaultConnect does not
@@ -298,6 +439,8 @@ flowchart LR
 ```
 vaultconnect/
 ├── README.md  AGENTS.md  LICENSE
+├── flake.nix            Nix package: XPI for LibreWolf and Chrome zip; Node 24, no npm
+├── managed-schema.json  managed-storage policy schema (Chrome validates it; Firefox ignores it)
 ├── manifest.json        one manifest for Chrome and Firefox (each ignores the other's keys)
 ├── _locales/<lang>/     all UI text (browser i18n)
 ├── icons/               toolbar icons (blue / grey / yellow), generated by tools/make-icons.py
@@ -335,6 +478,7 @@ vaultconnect/
 | `generator.js` | password generator | `crypto.getRandomValues` |
 | `match.js` | matches a site to stored URIs | `URL` |
 | `version.js` | API level shared by pages and background | |
+| `managed.js` | validates and merges managed (enterprise policy) settings | |
 | `env.js` | which browser VaultConnect runs in (for the few differences) | `navigator.userAgent` |
 
 **② `src/bg/`: background, the only place with extension privileges**
@@ -343,11 +487,12 @@ vaultconnect/
 |---|---|---|
 | `main.js` | message table, keyboard commands, auto-lock, start-up wiring | `runtime`, `commands`, `alarms` |
 | `store.js` | state, settings, sync, search index | `storage.local` (encrypted only), `storage.session` (keys, RAM) |
+| `managed.js` | cached `chrome.storage.managed` read, change notifications | `storage.managed` |
 | `items.js` | list, view, save, delete, fill | `tabs`, `scripting.executeScript` |
 | `organize.js` | folders (move, create, rename, delete), collections, moving into, out of and between organisations | via core |
 | `fill.js` | function injected to fill visible fields of the expected origin | DOM |
 | `live.js` | live sync via the notification hub | `WebSocket` |
-| `onpage.js` | registers the on-page script for allowed sites only; "+" saves | `scripting.registerContentScripts`, `permissions` |
+| `onpage.js`, `loginresult.js` | registers the on-page script for allowed sites only; "+" saves, offered once the login worked | `scripting.registerContentScripts`, `scripting.executeScript`, `permissions` |
 | `passkeys.js` | passkey requests from sites: checks origin/rpId, opens the confirm window, signs | `windows`, `tabs` |
 | `debug.js` | optional, redacted debug log | `storage.session` |
 | `auth.js` | login, two-step login, remember device, unlock, security keys, lock/logout | WebCrypto via core |
@@ -357,7 +502,7 @@ vaultconnect/
 
 **③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
 `passkey-bridge.js` (isolated world), which forwards them to the background; anything VaultConnect declines goes to
-the browser unchanged. `page.js` (on-page key): closed Shadow DOM; clickjacking checks with IntersectionObserver v2 (Chrome),
+the browser unchanged. `page.js` (on-page key): closed Shadow DOM; the key follows its field and is shown only while the field rests (a moving field hides it and closes the list); clickjacking checks with IntersectionObserver v2 (Chrome),
 `checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers).
 
 **④ Pages**: plain HTML/CSS, SVG icons inline in `ui/icons.js`, text via `chrome.i18n`, messages to the
@@ -366,7 +511,8 @@ place) and is used by the background too. `ui/connection.js` shows the live-sync
 background decides and pushes to open pages (`connectionChanged`); popup and settings render the same indicator. `ui/hwkey.js` runs the WebAuthn ceremonies for
 "unlock with security key" (pages only: the background has no `navigator.credentials`). `ui/reprompt.js` asks for
 the master password again for items that require it; `ui/form.js` handles master-password forms without submitting
-them (so the browser's password manager does not offer to save the master password).
+them (so the browser's password manager does not offer to save the master password). `ui/placement.js` decides the
+rows and choices of the popup's "Save to" for new items (no DOM, unit-tested); `bg/items.js` checks the result again on save.
 
 **Browser differences** are kept in a few places: `manifest.json` (Chrome's service worker and Firefox's event
 page side by side, Firefox's add-on id; `tools/build.mjs` leaves the other browser's keys out of each package),
@@ -450,7 +596,8 @@ Environment variables (`VAULTCONNECT_SERVER`, `VAULTCONNECT_EMAIL`, `VAULTCONNEC
 | `e2e-softkey.mjs`, `e2e-softkey-firefox.mjs` | registering a security key and unlocking with it through the browser's own key handling: a software FIDO2 key on USB HID (`softkey/`, soft-fido2) with a PIN typed into the browser's PIN dialog (browser UI on Xvfb, xdotool); also a wrong PIN first. Run one after the other at the end; skipped without `/dev/uhid` access, Xvfb or xdotool |
 | `e2e-passkey.mjs`, `e2e-passkey-firefox.mjs` | passkeys against a local test site |
 | `e2e-startup.mjs` | login through the UI, unlock prompt at browser start |
-| `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…" (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
+| `e2e-organize.mjs`, `e2e-organize-firefox.mjs` | Organize tab: drag and drop onto folders and collections, selections, moving into an organisation (confirmation, re-prompt), folder management, "Move to…", the popup's "Save to" for new items (search, new folder, collections, keyboard) and "Organize…" selecting the item (Firefox: drag started with real pointer actions, the drop dispatched by the test, as headless Firefox never ends a synthesized drag) |
+| `e2e-managed-firefox.mjs` | managed settings from a managed-storage manifest (the browser runs with a temporary `HOME`): enforced and read-only, off-list values shown, international blocked hosts, logins pinned to the managed server |
 | `e2e-passwords-firefox.mjs` | Firefox's password manager does not open its "save password" prompt for the master password |
 | `e2e-reprompt.mjs`, `e2e-reprompt-firefox.mjs` | items that ask for the master password again (one confirmation per action) |
 | `lib/` | shared: local server, extension copy, second client, Chromium (CDP) and Firefox (BiDi, Marionette) helpers, login retries, soft key and Xvfb helpers |

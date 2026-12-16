@@ -2,13 +2,14 @@
 // On-page features: the key in login fields and the "save login" prompt (toolbar +).
 // All decisions use sender.origin / sender.url from Chromium, never data claimed by the page.
 
-import { state, session, getSettings, patchSettings, ensureRestored } from './store.js';
+import { state, session, getSettings, getStoredSettings, patchSettings, ensureRestored } from './store.js';
 import { loginSecrets } from '../core/vault.js';
 import { entryMatches, isInsecurePage } from '../core/match.js';
 import { needsReprompt } from './reprompt.js';
 import { generatePassword, normalizeGenerator } from '../core/generator.js';
 import { fillInto, item, save } from './items.js';
 import { dlog } from './debug.js';
+import { CONFIRM, probeLoginFields, startLooking, nextLook } from './loginresult.js';
 
 export const ALL_SITES = ['https://*/*', 'http://*/*'];
 let openPopupHook = null;
@@ -75,9 +76,15 @@ function matchesFor(url) {
 }
 
 // ---------- pending saves (RAM only: storage.session) ----------
+// A submitted login is first a candidate: no "+", not visible to the popup. It becomes a pending save (the "+")
+// only once the login form went away (loginresult.js); a login form that stays or comes back drops it. A new
+// candidate never replaces the pending save already shown until it is confirmed itself.
 
 async function getPending() { return (await session.get('pending')).pending ?? {}; }
 async function setPending(p) { await session.set({ pending: p }); }
+async function getCandidates() { return (await session.get('candidates')).candidates ?? {}; }
+async function setCandidates(c) { await session.set({ candidates: c }); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Every pending-save mutation goes through this queue. A lock's clear must not be undone by an older
 // read-modify-write, and a sweep must not write a snapshot back after the lock cleared it. Work that
@@ -172,6 +179,13 @@ async function sweepLocked() {
     }
   }
   if (changed) await setPending(all);
+  // A candidate outlives its window only when the worker stopped while looking.
+  const cands = await getCandidates();
+  let dropped = false;
+  for (const [tabId, c] of Object.entries(cands)) {
+    if (Date.now() - c.at > CONFIRM.windowMs + 60_000) { delete cands[tabId]; dropped = true; }
+  }
+  if (dropped) await setCandidates(cands);
   return changed;
 }
 
@@ -188,7 +202,7 @@ export function clearAllPending() {
   return withPending(async () => {
     const all = await getPending();
     for (const tabId of Object.keys(all)) await setBadge(Number(tabId), false);
-    await session.remove('pending');
+    await session.remove(['pending', 'candidates']);
   });
 }
 
@@ -263,7 +277,11 @@ export async function handlePageMessage(msg, sender) {
       return { password: generatePassword(normalizeGenerator(s.generator)) };
 
     case 'page:block':
-      if (host && !blocked) await patchSettings({ blockedHosts: [...s.blockedHosts, host].sort() });
+      if (host && !blocked) {
+        // storage.local keeps the user's personal list; policy hosts are merged in only when read.
+        const stored = await getStoredSettings();
+        await patchSettings({ blockedHosts: [...stored.blockedHosts, host].sort() });
+      }
       return { ok: true };
 
     case 'page:openPopup':
@@ -276,21 +294,23 @@ export async function handlePageMessage(msg, sender) {
       const password = typeof msg.password === 'string' ? msg.password.slice(0, 1024) : '';
       const username = typeof msg.username === 'string' ? msg.username.slice(0, 512) : null;
       if (!password) return { ok: false };
+      const doc = typeof msg.doc === 'string' ? msg.doc.slice(0, 64) : '';
       const result = await withPendingEpoch(async () => {
         // token: the popup acts only on the entry it showed (a page cannot swap it before the click)
-        const p = { url, origin, host, username, password, at: Date.now(), kind: 'unknown', token: crypto.randomUUID() };
+        const p = { url, origin, host, username, password, doc, at: Date.now(), kind: 'unknown', token: crypto.randomUUID() };
         if (unlocked && state.ring) {
           Object.assign(p, await classify(p));
           if (p.kind === 'known') { dlog('page', 'submitted login already saved', { host }); return { ok: true }; }
         }
-        dlog('page', 'save offer pending', { host, kind: p.kind });
-        const all = await getPending();
-        all[tabId] = p;
-        await setPending(all);
-        await setBadge(tabId, true);
-        return { ok: true };
+        dlog('page', 'login submitted, waiting for the result', { host, kind: p.kind });
+        const cands = await getCandidates();
+        cands[tabId] = p;
+        await setCandidates(cands);
+        return { ok: true, token: p.token };
       }, epoch);
-      return result ?? { ok: false };
+      if (!result?.token) return result ?? { ok: false };
+      confirmLogin(tabId, result.token, doc, epoch).catch((e) => dlog('page', 'login result check failed', { error: String(e?.message ?? e) }));
+      return { ok: true };
     }
     default:
       throw new Error('Unknown request');
@@ -312,4 +332,45 @@ chrome.tabs?.onUpdated.addListener((tabId, info) => {
 chrome.tabs?.onRemoved.addListener((tabId) => withPending(async () => {
   const all = await getPending();
   if (all[tabId]) { delete all[tabId]; await setPending(all); }
+  const cands = await getCandidates();
+  if (cands[tabId]) { delete cands[tabId]; await setCandidates(cands); }
 }));
+
+// ---------- did the login work? ----------
+
+async function lookAt(tabId, doc) {
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: probeLoginFields, args: [doc] });
+    return r?.result ?? null;
+  } catch {
+    return null; // navigating, a page we may not script, or the tab is gone
+  }
+}
+
+async function candidateIs(tabId, token) {
+  return (await getCandidates())[tabId]?.token === token;
+}
+
+/** Looks at the tab until the login form is gone (offer the save) or shown again (drop), at most CONFIRM.windowMs. */
+async function confirmLogin(tabId, token, doc, epoch) {
+  const end = Date.now() + CONFIRM.windowMs;
+  let st = startLooking(), verdict = null;
+  while (!verdict && Date.now() < end) {
+    await sleep(CONFIRM.pollMs);
+    if (epoch !== pendingEpoch || !(await candidateIs(tabId, token))) return; // locked, replaced or tab closed
+    ({ st, verdict } = nextLook(st, await lookAt(tabId, doc)));
+  }
+  await withPendingEpoch(async () => {
+    const cands = await getCandidates();
+    const c = cands[tabId];
+    if (!c || c.token !== token) return;
+    delete cands[tabId];
+    await setCandidates(cands);
+    if (verdict !== 'confirmed') { dlog('page', 'login not confirmed, nothing offered', { host: c.host, result: verdict ?? 'no answer' }); return; }
+    dlog('page', 'save offer pending', { host: c.host, kind: c.kind });
+    const all = await getPending();
+    all[tabId] = c;
+    await setPending(all);
+    await setBadge(tabId, true);
+  }, epoch);
+}

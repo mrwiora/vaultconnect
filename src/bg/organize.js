@@ -146,7 +146,7 @@ export async function removeFromCollection({ id, collectionId }) {
   return { ok: true };
 }
 
-function folderName(name) {
+export function folderName(name) {
   const n = String(name ?? '').trim();
   if (!n) throw new Error('Name is required');
   if (n.length > MAX_FOLDER_NAME) throw new Error('Name is too long');

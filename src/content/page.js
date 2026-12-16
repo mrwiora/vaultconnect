@@ -11,6 +11,7 @@
   const KEY_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg>';
   const CSS = `
     :host { all: initial; }
+    [hidden] { display: none !important; } /* .key sets display, which would otherwise win over the hidden attribute */
     .key { position: fixed; z-index: 2147483647; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; margin: 0;
       border: 0; border-radius: 6px; background: #175ddc; color: #fff; cursor: pointer; box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
     .key:hover { background: #1252c0; }
@@ -54,11 +55,37 @@
   // ---------- field classification ----------
   // Field classification, first match wins (the same rules as the Android app's FormParser): a one-time code
   // field is recognised before anything else, so it is never taken for the username ("login_otp" is a code field).
+  // The same classifier is in src/bg/fill.js (which must be self-contained): keep both in sync.
   const OTP_WORDS = /(^|[^a-z])(otp|totp|2fa|mfa)([^a-z]|$)|one[-_ ]?time|onetime|verification[-_ ]?code|auth(entication)?[-_ ]?code|authenticator|security[-_ ]?code|sms[-_ ]?code|two[-_ ]?factor|bestätigungscode|sicherheitscode|einmal/;
   const CODE_WORD = /code|token|(^|[^a-z])pin([^a-z]|$)/;
   const NOT_CODE = /zip|post|plz|promo|coupon|voucher|gutschein|country|area|vorwahl|captcha/;
   const USER_WORDS = /user|e-?mail|(^|[^a-z])mail([^a-z]|$)|login|account|ident|benutzer|anmelde|kennung/;
-  /** 'otp' | 'password' | 'username' | 'text' | null (not a field VaultConnect fills). */
+  // An extra secret field (PIN, passcode) next to the password is not the password: it is never chosen as the
+  // password, generated into or captured as one. "New password"/confirmation fields stay passwords, and a form
+  // whose only password field is called "pin" (e.g. online banking) stays a password field too.
+  const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
+  const PIN_WORDS = /(^|[^a-z])(pin|pincode|pin[-_ ]?code|passcode|pass[-_ ]?code)([^a-z]|$)/;
+  const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
+  const pinHint = (el) => PIN_WORDS.test(hintText(el).toLowerCase());
+  const newHint = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('new-password') || NEW_HINT.test(hintText(el));
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.height < 8) return false;
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false; // off-screen to the left/top
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05;
+  };
+  const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
+  const scopeOf = (el) => el.form ?? el.closest('form') ?? el.getRootNode?.() ?? document; // shadow root, not just the document
+  const otpish = (el) => (el.autocomplete || '').toLowerCase().split(/\s+/).includes('one-time-code') || OTP_WORDS.test(hintText(el));
+  // Fields the injected fill marked as extra secrets in this document (same isolated world). They are never a
+  // password here either: a dynamic form that hides its password must not turn a filled PIN into the saved one.
+  const isTrackedExtra = (el) => globalThis.__vaultconnectExtraFields instanceof Set
+    && globalThis.__vaultconnectExtraFields.has(el) && el.isConnected;
+  const primaryPassword = (el) => [...scopeOf(el).querySelectorAll('input[type=password]')]
+    .some((o) => o !== el && usable(o) && visible(o) && !isTrackedExtra(o) && !pinHint(o) && !newHint(o) && !otpish(o));
+  /** 'otp' | 'password' | 'extra' | 'username' | 'text' | null (not a field VaultConnect fills). */
   const classify = (el) => {
     const type = (el.getAttribute('type') ?? '').toLowerCase();
     const ac = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
@@ -67,17 +94,15 @@
     const maxLen = el.maxLength > 0 ? el.maxLength : 0;
     if (ac.includes('one-time-code') || OTP_WORDS.test(words)) return 'otp';
     if (type !== 'password' && CODE_WORD.test(words) && !NOT_CODE.test(words) && (numeric || (maxLen >= 4 && maxLen <= 8))) return 'otp';
-    if (type === 'password') return 'password';
+    if (type === 'password') return isTrackedExtra(el) || (pinHint(el) && !newHint(el) && primaryPassword(el)) ? 'extra' : 'password';
     if (!['text', 'email', 'tel', ''].includes(type)) return null;
     // "webauthn" marks the username field of a passkey sign-in (WebAuthn conditional mediation).
     if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn') || type === 'email' || USER_WORDS.test(words)) return 'username';
     return 'text';
   };
-  const NEW_HINT = /new|confirm|repeat|register|signup|sign-up|create|neu|wiederhol/i;
-  const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly && !el.hasAttribute('data-bwignore');
-  const hintText = (el) => `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''}`;
-  const scopeOf = (el) => el.form ?? el.closest('form') ?? document;
-  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && classify(el) === 'password');
+  // Visible only: a hidden password input must not turn a PIN login into a new-password form, become a generator
+  // target, or be captured as the saved password.
+  const pwFields = (scope) => [...scope.querySelectorAll('input[type=password]')].filter((el) => usable(el) && visible(el) && classify(el) === 'password');
 
   function kindOf(el) {
     if (!usable(el)) return null;
@@ -85,12 +110,14 @@
     if (k === 'password') {
       const ac = (el.autocomplete || '').toLowerCase();
       if (ac === 'current-password') return 'login';
-      if (ac === 'new-password' || NEW_HINT.test(hintText(el)) || pwFields(scopeOf(el)).length >= 2) return 'new';
+      if (newHint(el) || pwFields(scopeOf(el)).length >= 2) return 'new';
       return 'login';
     }
     // A username or email field, also alone (the first step of multi-step logins); a one-time code field gets the
     // login's current code.
     if (k === 'otp') return 'otp';
+    // An extra secret field (PIN): the key offers logins that match, so their custom fields can fill it.
+    if (k === 'extra') return 'login';
     return k === 'username' ? 'login' : null;
   }
 
@@ -117,6 +144,7 @@
     const why = (r) => { console.warn(`[VaultConnect] fill blocked: ${r}`); return false; };
     if (!ev.isTrusted) return why('not a real user action');
     if (!menu?.isConnected) return why('list gone');
+    if (moving) return why('the field is moving');
     if (Date.now() - menuShownAt < MIN_SHOWN_MS) return why('clicked too soon after the list appeared');
     if (!menuVisible) return why('list is covered or made transparent by the page');
     if (menu.checkVisibility && !menu.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return why('list is hidden');
@@ -196,7 +224,7 @@
     if (!field || !keyBtn) return;
     const r = field.getBoundingClientRect();
     const visible = r.width >= 60 && r.height >= 18 && r.bottom > 0 && r.top < innerHeight;
-    keyBtn.hidden = !visible;
+    keyBtn.hidden = !visible || moving;
     if (!visible) { closeMenu(); return; }
     keyBtn.style.left = `${Math.round(r.right - 22 - 6)}px`;
     keyBtn.style.top = `${Math.round(r.top + (r.height - 22) / 2)}px`;
@@ -210,23 +238,79 @@
     }
   }
 
-  const onViewport = () => place();
+  const onViewport = () => { if (field) followField(); };
+
+  // The field can move or change size without a scroll or resize event: a sign-in step sliding in with a CSS
+  // animation (the field is focused while it still moves), a width transition, styles arriving late. While the key
+  // is shown, follow the field frame by frame until it has not moved for FOLLOW_STILL frames (at most FOLLOW_MAX_MS).
+  // Our UI is only there for a field at rest: while it moves the key is hidden and an open list closes, so a page
+  // cannot slide the key or a list entry under a click meant for something else. The key shows again once the field
+  // has rested for REST_FRAMES frames; a field still moving after FOLLOW_MAX_MS keeps no key until the next change.
+  // Restarted by: showing the key, scroll, resize, the field's size (ResizeObserver), CSS animations and transitions,
+  // and changes to the page's attributes or content (MutationObserver).
+  const FOLLOW_STILL = 30, FOLLOW_MAX_MS = 5000, REST_FRAMES = 6;
+  let followFrame = 0, resizeObs = null, mutationObs = null, moving = false;
+  let lastAt = ''; // where the field was when last looked at: observers report a move only after it happened
+  const rectOf = (el) => { const r = el.getBoundingClientRect(); return `${r.left}|${r.top}|${r.width}|${r.height}`; };
+  function followField() {
+    cancelAnimationFrame(followFrame);
+    if (!field) return;
+    const end = performance.now() + FOLLOW_MAX_MS;
+    let still = 0;
+    const tick = (now) => {
+      if (!field) return;
+      const at = rectOf(field);
+      if (at !== lastAt) {
+        lastAt = at;
+        still = 0;
+        moving = true;
+        closeMenu();
+        place();
+      } else if (++still >= REST_FRAMES && moving) {
+        moving = false;
+        place();
+      }
+      if (still < FOLLOW_STILL && now < end) followFrame = requestAnimationFrame(tick);
+    };
+    followFrame = requestAnimationFrame(tick);
+  }
+  const onMotion = () => { if (field) followField(); };
+  const MOTION = ['animationstart', 'animationend', 'transitionrun', 'transitionend'];
+
   function showKey(el, k) {
     ensureUi();
     field = el;
     kind = k;
-    keyBtn.hidden = false;
+    moving = true; // shown once the field has rested for REST_FRAMES frames
+    lastAt = rectOf(el);
     place();
     addEventListener('scroll', onViewport, { capture: true, passive: true });
     addEventListener('resize', onViewport, { passive: true });
+    for (const t of MOTION) document.addEventListener(t, onMotion, { capture: true, passive: true });
+    resizeObs?.disconnect();
+    resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(onMotion) : null;
+    resizeObs?.observe(el);
+    // Style, class and content changes move fields without any event (script-driven animations, a banner inserted
+    // above). Our own UI lives in a closed shadow root, which this does not see.
+    mutationObs?.disconnect();
+    mutationObs = new MutationObserver(onMotion);
+    mutationObs.observe(document.documentElement, { attributes: true, childList: true, subtree: true });
+    followField();
   }
 
   function hideKey() {
     closeMenu();
     if (keyBtn) keyBtn.hidden = true;
     field = null;
+    moving = false;
+    cancelAnimationFrame(followFrame);
+    resizeObs?.disconnect();
+    resizeObs = null;
+    mutationObs?.disconnect();
+    mutationObs = null;
     removeEventListener('scroll', onViewport, { capture: true });
     removeEventListener('resize', onViewport);
+    for (const t of MOTION) document.removeEventListener(t, onMotion, { capture: true });
   }
 
   function closeMenu() {
@@ -360,7 +444,22 @@
 
   // ---------- save detection ----------
   let lastSent = { pw: null, at: 0 };
+  // Where a login was typed: its form or, for a login without one, the smallest element around the button (or the
+  // field Enter was pressed in) that holds password fields. Never the whole page (body, html), and never an element
+  // that also holds a form: a password field elsewhere on the page is not part of this login.
+  function loginScope(from) {
+    const form = from.form ?? from.closest('form');
+    if (form) return form;
+    for (let el = from.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      const n = pwFields(el).length;
+      if (!n) continue;
+      return n <= 3 && !el.querySelector('form') ? el : null; // login, new + confirm, or current + new + confirm
+    }
+    return null;
+  }
+
   function captureLogin(scope) {
+    if (!scope) return;
     const pws = pwFields(scope).filter((p) => p.value);
     if (!pws.length) return;
     // Change-password forms: prefer the last field that is not the current password.
@@ -373,7 +472,11 @@
       if ((classify(el) === 'username' || classify(el) === 'text') && el.value) { user = el.value; break; }
     }
     lastSent = { pw: pw.value, at: Date.now() };
-    ask('page:submit', { username: user, password: pw.value });
+    // Marks this document for the background's look after the submit (loginresult.js): a login form in another
+    // document is a new page, e.g. the form shown again after a failed login. Isolated world: the page cannot see it.
+    const doc = crypto.randomUUID();
+    window.__vaultconnectLoginDoc = doc;
+    ask('page:submit', { username: user, password: pw.value, doc });
   }
 
   document.addEventListener('submit', (e) => { if (e.isTrusted || e.submitter) captureLogin(e.target); }, true);
@@ -381,12 +484,10 @@
     if (!e.isTrusted) return;
     const b = e.target.closest?.('button, input[type=submit], [role=button]');
     if (!b) return;
-    const isSubmit = b.type === 'submit' || /log ?in|sign ?in|anmeld|einlog|continue|next|weiter|submit|save|speichern|register/i.test(b.textContent ?? b.value ?? '');
-    if (isSubmit) captureLogin(b.form ?? b.closest('form') ?? document);
+    const isSubmit = (b.type === 'submit' && b.form) || /log ?in|sign ?in|anmeld|einlog|continue|next|weiter|submit|save|speichern|register/i.test(b.textContent ?? b.value ?? '');
+    if (isSubmit) captureLogin(loginScope(b));
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && (e.target.type === 'password' || e.target.form)) {
-      captureLogin(scopeOf(e.target));
-    }
+    if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement) captureLogin(loginScope(e.target));
   }, true);
 })();

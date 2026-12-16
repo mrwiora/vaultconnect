@@ -20,6 +20,10 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   const click = (sel) => evalIn(`(document.querySelector(${JSON.stringify(sel)}).click(), true)`);
   const typeName = (name) => evalIn(`(() => { const i = document.querySelector('.org-folder-input'); i.value = ${JSON.stringify(name)};
     i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()`);
+  const chips = (id) => `[...document.querySelectorAll(${JSON.stringify(`${row(id)} .chip`)})].map((c) => c.textContent)`;
+  /** The labels of an item once the page shows `want` (one of them), else what it shows: it redraws after the vault. */
+  const chipsOf = async (id, ...want) => (await waitFor(`(() => { const c = JSON.stringify(${chips(id)}); return ${JSON.stringify(want.map((w) => JSON.stringify(w)))}.includes(c) && c; })()`, 10000))
+    ?? JSON.stringify(await evalIn(chips(id)));
   const settled = () => waitFor(`!document.getElementById('org-main').hidden && document.querySelectorAll('#org-list .org-item').length > 0`, 15000);
 
   const login = await retryLogin(() => msg('login', { server, email, password }));
@@ -71,9 +75,8 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   const last = fillers.at(-1);
   await drag(row(last), nodeSel(`folder:${folder.id}`));
   check('drag from the bottom of a long list onto a folder', !!(await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then((r) => r.data.items.find((x) => x.id === ${JSON.stringify(last)})?.folderId === ${JSON.stringify(folder.id)})`, 10000)));
-  await settled();
-  const order = await evalIn(`[...document.querySelectorAll(${JSON.stringify(`${row(last)} .chip`)})].map((c) => c.textContent)`);
-  check('labels in the order folder, organisation', JSON.stringify(order) === JSON.stringify(['Trips', 'Personal']), JSON.stringify(order));
+  const order = await chipsOf(last, ['Trips', 'Personal']);
+  check('labels in the order folder, organisation', order === JSON.stringify(['Trips', 'Personal']), order);
 
   // Drag one item onto a folder
   await drag(row(hello.id), nodeSel(`folder:${folder.id}`));
@@ -96,11 +99,10 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   await click(`${row(orgItem)} .chip-x`);
   const cols = await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then((r) => { const c = r.data.items.find((x) => x.id === ${JSON.stringify(orgItem)})?.collectionIds ?? []; return c.length === 1 && c; })`, 10000);
   check('× on a collection label: removed, one left', Array.isArray(cols) && cols.length === 1, JSON.stringify(cols));
-  await settled();
-  const orgOrder = await evalIn(`[...document.querySelectorAll(${JSON.stringify(`${row(orgItem)} .chip`)})].map((c) => c.textContent)`);
-  check('labels in the order folder, collection, organisation', JSON.stringify(orgOrder) === JSON.stringify(['Trips', streaming.name, org.name]) || JSON.stringify(orgOrder) === JSON.stringify(['Trips', shared.name, org.name]), JSON.stringify(orgOrder));
-  await settled();
-  check('last collection has no ×', !(await evalIn(`!!document.querySelector(${JSON.stringify(`${row(orgItem)} .chip-x`)})`)));
+  const orgWant = [cols?.[0] === streaming.id ? streaming.name : shared.name];
+  const orgOrder = await chipsOf(orgItem, ['Trips', ...orgWant, org.name]);
+  check('labels in the order folder, collection, organisation', orgOrder === JSON.stringify(['Trips', ...orgWant, org.name]), orgOrder);
+  check('last collection has no ×', !!(await waitFor(`!document.querySelector(${JSON.stringify(`${row(orgItem)} .chip-x`)})`, 10000)));
 
   // Personal item onto a collection: asks first; Cancel changes nothing, OK moves it into the organisation
   await drag(row(seed.id), nodeSel(`col:${shared.id}`));
@@ -179,6 +181,61 @@ export async function organizeScenario({ check, evalIn, waitFor, drag, server, e
   check('organisation → other organisation: copy in its collection, original deleted', !!outW && !(await item(seed.id)));
   const pwW = await msg('secret', { id: outW, field: 'password' });
   check('copy decrypts with the other organisation key, password kept', pwW.data?.value === 'seed-pw');
+
+  // "Save to" in the popup (new items): search, a new folder, an organisation and its collection, all in one save
+  await evalIn(`(location.href = chrome.runtime.getURL('src/popup/popup.html'), true)`).catch(() => {});
+  await sleep(600);
+  await waitFor(`!document.getElementById('v-list').hidden`, 15000);
+  await click('#add');
+  await waitFor(`!document.getElementById('v-item').hidden`, 5000);
+  check('new item: "Change…" offered, no "Organize…"', await evalIn(`!document.getElementById('f-place').hidden && document.getElementById('f-organize').hidden`));
+  const where = () => evalIn(`document.getElementById('f-where').textContent`);
+  check('new item: Personal by default', (await where()) === 'Personal', await where());
+  await click('#f-place');
+  const search = (q) => evalIn(`(() => { const i = document.getElementById('f-pick-search'); i.focus(); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input')); return true; })()`);
+  const options = () => evalIn(`[...document.querySelectorAll('#f-pick-list li[role=option]')].map((li) => li.textContent.slice(1))`);
+  const key = (k) => evalIn(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true })), true)`);
+  check('picker opens with the search field focused', await evalIn(`!document.getElementById('f-picker').hidden && document.activeElement.id === 'f-pick-search'`));
+  await search('Holiday');
+  check('search for an unknown name offers a new folder', JSON.stringify(await options()) === JSON.stringify(['New folder "Holiday"']), JSON.stringify(await options()));
+  await key('Enter');
+  check('Enter in the search chooses it, the form is not sent', /New folder "Holiday"/.test(await where())
+    && await evalIn(`!document.getElementById('v-item').hidden`), await where());
+  await search('Test Family');
+  await key('ArrowDown');
+  await key('Enter');
+  check('an organisation with several collections asks for one', /at least one collection/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await search(shared.name);
+  await key('ArrowDown');
+  await key(' ');
+  check('collection chosen: the note says who sees it', /Visible to the members of Test Family/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await key('Escape');
+  check('Esc closes the picker', await evalIn(`document.getElementById('f-picker').hidden && document.activeElement.id === 'f-place'`));
+  await evalIn(`(document.getElementById('f-name').value = 'Picked place', document.getElementById('f-user').value = 'picker', true)`);
+  await click('#f-save');
+  const picked = await waitFor(`chrome.runtime.sendMessage({ type: 'list' }).then(async (r) => {
+    const x = r.data.items.find((i) => i.name === 'Picked place');
+    const f = (await chrome.runtime.sendMessage({ type: 'structure' })).data.folders.find((f) => f.name === 'Holiday');
+    return x && f && x.folderId === f.id && x.organizationId === ${JSON.stringify(org.id)} && JSON.stringify(x.collectionIds) === ${JSON.stringify(JSON.stringify([shared.id]))} && x.id; })`, 15000);
+  check('saved into the new folder, the organisation and the chosen collection', !!picked);
+  // Test Work has a single collection: chosen with the organisation
+  await click('#add');
+  await waitFor(`!document.getElementById('v-item').hidden`, 5000);
+  await click('#f-place');
+  await search('Test Work');
+  await key('ArrowDown');
+  await key('Enter');
+  check('a single writable collection is chosen with its organisation', /Visible to the members of Test Work/.test(await evalIn(`document.getElementById('f-where-note').textContent`)));
+  await click('#f-cancel');
+  // An existing item: no "Change…"; "Organize…" opens the tab with this item selected
+  await waitFor(`!document.getElementById('v-list').hidden && !!document.querySelector('#items li[data-id="${picked}"] .a-edit')`, 10000);
+  await click(`#items li[data-id="${picked}"] .a-edit`);
+  await waitFor(`!document.getElementById('v-item').hidden && document.getElementById('f-name').value === 'Picked place'`, 5000);
+  check('existing item: "Organize…" offered, no "Change…"', await evalIn(`document.getElementById('f-place').hidden && !document.getElementById('f-organize').hidden`));
+  await evalIn(`(location.href = chrome.runtime.getURL('src/options/options.html#organize:${picked}'), true)`).catch(() => {});
+  await sleep(600);
+  check('Organize tab opens with that item selected', !!(await waitFor(`(() => { const sel = [...document.querySelectorAll('#org-list .org-item.sel')];
+    return sel.length === 1 && sel[0].dataset.id === ${JSON.stringify(picked)} && sel[0].querySelector('input').checked; })()`, 15000)));
 
   // Locked: the tab says so and offers unlocking
   await msg('lock');

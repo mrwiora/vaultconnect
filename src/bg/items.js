@@ -2,10 +2,12 @@
 // Item operations: list, view, create, edit, delete, fill, copy (organizing: organize.js).
 
 import { state, local, getAccount, getSettings, apiFor, doSync, buildIndex, writableCollections, structure } from './store.js';
-import { loginSecrets, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
+import { loginSecrets, loginFillSecrets, selectCustomFields, passkeyInfo, encryptNewLogin, encryptLoginUpdate } from '../core/vault.js';
 import { entryMatches, entryMatchKind, matcherFor, displayHost, isInsecurePage } from '../core/match.js';
 import { useGrant, RepromptAction } from './reprompt.js';
 import { totpCode } from '../core/totp.js';
+import { encrypt } from '../core/crypto.js';
+import { folderName } from './organize.js';
 import { fillPage } from './fill.js';
 import { dlog, buildVersion } from './debug.js';
 
@@ -88,7 +90,24 @@ function checkCollections(orgId, ids) {
   return chosen;
 }
 
-/** Create or update a login. `item.organizationId` / `folderId` decide where new items go. */
+/**
+ * The folder for a new item: an existing one (`folderId`), or one named `newFolder`, created now (an existing folder
+ * with exactly that name is reused). Returns the id and, for a created folder, how to take it back.
+ */
+async function folderForNew(api, raw, it) {
+  if (typeof raw.newFolder !== 'string' || !raw.newFolder.trim()) return { folderId: it.folderId, undo: null };
+  const name = folderName(raw.newFolder);
+  const same = state.folders.find((f) => f.name === name);
+  if (same) return { folderId: same.id, undo: null };
+  const created = await api.createFolder(await encrypt(name, state.ring.userKey));
+  if (!created?.id) throw new Error('The folder could not be created');
+  return { folderId: created.id, undo: () => api.deleteFolder(created.id) };
+}
+
+/**
+ * Create or update a login. New items: `item.organizationId` + `collectionIds` choose the owner, `folderId` or
+ * `newFolder` the folder.
+ */
 export async function save({ id, item: raw }, internal = {}) {
   const it = cleanItem(raw);
   // Only background code passes `internal` (message handlers receive one argument).
@@ -100,15 +119,19 @@ export async function save({ id, item: raw }, internal = {}) {
 
   if (!id) {
     const orgId = raw.organizationId || null;
+    const orgKey = orgId ? state.ring.orgKeys.get(orgId) : null;
+    if (orgId && !orgKey) throw new Error('Unknown organisation');
+    const collectionIds = orgId ? checkCollections(orgId, raw.collectionIds) : [];
+    const folder = await folderForNew(api, raw, it);
+    it.folderId = folder.folderId;
     let created;
-    if (orgId) {
-      const orgKey = state.ring.orgKeys.get(orgId);
-      if (!orgKey) throw new Error('Unknown organisation');
-      const collectionIds = checkCollections(orgId, raw.collectionIds);
-      const req = await encryptNewLogin(it, orgKey, { userId, organizationId: orgId });
-      created = await api.createOrgCipher(req, collectionIds);
-    } else {
-      created = await api.createCipher(await encryptNewLogin(it, state.ring.userKey, { userId }));
+    try {
+      created = orgId
+        ? await api.createOrgCipher(await encryptNewLogin(it, orgKey, { userId, organizationId: orgId }), collectionIds)
+        : await api.createCipher(await encryptNewLogin(it, state.ring.userKey, { userId }));
+    } catch (e) {
+      await folder.undo?.().catch(() => {}); // no empty folder left behind
+      throw e;
     }
     await doSync();
     return { ok: true, id: created.id };
@@ -196,29 +219,46 @@ export async function fill({ id, confirmed = false, grant, tabId = null }) {
   return fillInto({ tabId: tab.id, frameId: 0, origin: url.origin, id });
 }
 
+/** The custom fields whose name is the id / name of an extra secret field the fill will use (probe pass). */
+async function customForPage({ tabId, frameId, origin }, fields) {
+  if (!fields.length) return [];
+  const [probe] = await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [frameId] },
+    func: fillPage,
+    args: [origin, null, null, null, [], true],
+  });
+  return selectCustomFields(fields, probe?.result?.extraKeys);
+}
+
 /** Fill a login into one frame. `origin` is re-checked inside the page before writing. */
 export async function fillInto({ tabId, frameId, origin, id }) {
   const { c } = entry(id);
-  const s = await loginSecrets(c, state.ring);
+  const s = await loginFillSecrets(c, state.ring);
   // The current one-time code, for a code field on the page (filled only where the login matches, as the password).
   const totp = s.totp ? await totpCode(s.totp).then((t) => t.code, () => null) : null;
+  // Text and hidden custom fields fill matching extra secret fields (e.g. a PIN), but only those the page has a
+  // field for: a first pass asks the page for the id / name of its extra fields (no values sent), and only custom
+  // fields with one of those names go along with the fill. Values are never truncated; nothing at all is
+  // decrypted for items whose passwords are hidden.
+  const custom = await customForPage({ tabId, frameId, origin }, s.fields.filter((f) => f.name && f.value));
   const [res] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
     func: fillPage,
-    args: [origin, s.username, c.viewPassword === false ? null : s.password, totp],
+    args: [origin, s.username, s.password, totp, custom],
   });
   const r = res?.result ?? {};
   // Which fields were filled, by name only (never values); "none" with no error: no usable field on the page.
-  const filled = [r.user && 'username field', r.password && 'password field', r.otp && 'code field'].filter(Boolean);
-  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.otp && 'code field'].filter(Boolean);
+  const filled = [r.user && 'username field', r.password && 'password field', r.extra && 'extra field', r.otp && 'code field'].filter(Boolean);
+  const onPage = [r.found?.user && 'username field', r.found?.password && 'password field', r.found?.extra && 'extra field', r.found?.otp && 'code field'].filter(Boolean);
+  const cleared = r.clearedExtra ? 'extra field' : 'none';
   // What the login lacks for the fields the page has (no values: only which parts are empty).
   const missing = [r.found?.user && !s.username && 'username', r.found?.password && !s.password && 'password',
     r.found?.otp && !s.totp && 'TOTP secret'].filter(Boolean);
   dlog('page', 'fill', { version: buildVersion(), host: new URL(origin).host, frameId, filled: filled.join(', ') || 'none',
-    found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
+    cleared, found: onPage.join(', ') || 'none', loginLacks: missing.join(', ') || 'nothing', error: r.error ?? null,
     ...(r.seen ? { fields: r.seen, iframes: r.frames, topFrame: r.top } : {}), ...(res?.result === undefined ? { injected: 'no result' } : {}) });
   if (r.error) throw new Error(r.error);
-  if (!r.user && !r.password && !r.otp) {
+  if (!r.user && !r.password && !r.otp && !r.extra && !r.clearedExtra) {
     if (missing.length) throw new Error(`This login has no ${missing.join(' or ')} for the fields on this page`);
     throw new Error('No login fields found on this page');
   }
