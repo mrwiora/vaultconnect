@@ -504,7 +504,10 @@ vaultconnect/
 **③ `src/content/`**: `passkey-page.js` runs in the page's world and hands `navigator.credentials` requests to
 `passkey-bridge.js` (isolated world), which forwards them to the background; anything VaultConnect declines goes to
 the browser unchanged. `page.js` (on-page key): closed Shadow DOM; the key follows its field and is shown only while the field rests (a moving field hides it and closes the list); clickjacking checks with IntersectionObserver v2 (Chrome),
-`checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers).
+`checkVisibility`, `elementFromPoint` and top-layer/element-order checks (both browsers). The page cannot open the
+list (real clicks and keys only), and the list does not filter by what is typed in the field, so nothing a page can
+measure depends on the field's value: no oracle for saved values as in "1Leak" (Terra Security, December 2026;
+`tests/lib/leak-probe-scenario.mjs`, both browsers, with the on-page features off and all on).
 
 **④ Pages**: plain HTML/CSS, SVG icons inline in `ui/icons.js`, text via `chrome.i18n`, messages to the
 background via `runtime.sendMessage` (`ui/msg.js`). `ui/windows.js` opens every VaultConnect window (page and size in one
